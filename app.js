@@ -611,15 +611,53 @@
     panels.forEach(function (p) {
       var h = p.querySelector('.grab');
       h.setAttribute('aria-expanded', down ? 'false' : 'true');
-      h.setAttribute('aria-label', down ? 'Open panel' : 'Collapse panel to show more map');
+      h.setAttribute('aria-label', down ? 'Show panel' : 'Hide panel');
+      h.textContent = down ? 'Show panel' : 'Hide panel';
       if (down) p.scrollTop = 0;
+    });
+  }
+
+  // Tap toggles. Swipe follows the finger and closes or opens on distance or a quick flick.
+  function dragSheet(sheet, handle) {
+    var id = null, y0 = 0, t0 = 0, dy = 0, swiped = false;
+    function isDown() { return document.body.classList.contains('sheet-down'); }
+    handle.addEventListener('pointerdown', function (e) {
+      if (id !== null || window.matchMedia('(min-width: 900px)').matches) return;
+      id = e.pointerId; y0 = e.clientY; t0 = e.timeStamp; dy = 0; swiped = false;
+      handle.setPointerCapture(id);
+    });
+    handle.addEventListener('pointermove', function (e) {
+      if (e.pointerId !== id) return;
+      dy = e.clientY - y0;
+      if (Math.abs(dy) < 6 && !swiped) return;
+      swiped = true;
+      var travel = sheet.offsetHeight - 52;
+      var pos = (isDown() ? travel : 0) + dy;
+      if (pos < 0) pos = pos / 4;
+      sheet.style.transition = 'none';
+      sheet.style.transform = 'translateY(' + Math.min(pos, travel) + 'px)';
+    });
+    function end(e) {
+      if (e.pointerId !== id) return;
+      id = null;
+      sheet.style.transition = '';
+      sheet.style.transform = '';
+      if (!swiped || e.type === 'pointercancel') return;
+      var far = Math.abs(dy) > 60 || Math.abs(dy) / (e.timeStamp - t0) > 0.11;
+      if (far) setSheet(dy > 0);
+    }
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('click', function (e) {
+      if (swiped && e.detail !== 0) { swiped = false; return; }
+      setSheet(!isDown());
     });
   }
 
   panels.forEach(function (p) {
     var h = el('button', 'grab');
     h.type = 'button';
-    h.addEventListener('click', function () { setSheet(!document.body.classList.contains('sheet-down')); });
+    dragSheet(p, h);
     p.insertBefore(h, p.firstChild);
   });
   setSheet(false);

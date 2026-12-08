@@ -182,8 +182,9 @@ input[type="date"], input[type="datetime-local"] {
 .grab {
   position: sticky; top: 0; z-index: 2; display: block; width: calc(100% + 28px); margin: 0 -14px;
   height: 52px; border: 0; background: var(--panel); cursor: pointer;
+  touch-action: none; user-select: none; color: var(--muted); font: 600 0.8rem/1.2 system-ui, sans-serif;
 }
-.grab::before { content: ""; display: block; width: 40px; height: 5px; margin: 0 auto; border-radius: 3px; background: #a38475; }
+.grab::before { content: ""; display: block; width: 40px; height: 5px; margin: 0 auto 8px; border-radius: 3px; background: #a38475; }
 .sheet-down .sheet { transform: translateY(calc(100% - 52px)); overflow: hidden; }
 
 /* headline numbers */
@@ -224,3 +225,6 @@ input[type="date"], input[type="datetime-local"] {
 /* heritage green header, sand detail */
 .app-title { background: #004d36; border-bottom: 3px solid var(--accent); }
 .app-title p { color: #ece3d7; }
+
+/* closed panel shows only its handle */
+@media (max-width: 899px) { .sheet-down .sheet > :not(.grab) { visibility: hidden; } }
