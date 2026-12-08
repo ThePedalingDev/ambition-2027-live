@@ -1,0 +1,1064 @@
+(function () {
+  'use strict';
+
+  var STORE_KEY = 'ambition2027.v1';
+  var MS_HOUR = 3600000;
+  var DARK_FROM = 19 * 60;       // 19:00 in minutes after midnight
+  var DARK_UNTIL = 5 * 60 + 30;  // 05:30
+  var ACCENT = '#ff4518';
+  var FLY_SECONDS = 60;
+  var CARD_W = 1080;
+  var CARD_H = 1350;
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  var ZONE_LEVELS = {
+    r: { color: '#c1121f', label: 'Recent serious incidents' },
+    o: { color: '#e0a526', label: 'Older or single report' },
+    p: { color: '#8a5a9e', label: 'Judgement call' }
+  };
+  var BASEMAPS = [
+    { key: 'street', service: 'World_Street_Map', label: 'Street map' },
+    { key: 'imagery', service: 'World_Imagery', label: 'Satellite imagery' },
+    { key: 'topo', service: 'World_Topo_Map', label: 'Topo map' }
+  ];
+  // [name, approximate km for that day]. Parys coords are fixed; others come from DATA.towns.
+  var PLAN = [
+    ['Parys', 157], ['Klerksdorp', 100], ['Bloemhof', 145], ['Kimberley', 169],
+    ['Hopetown', 123], ['Britstown', 130], ['Victoria West', 104], ['Beaufort West', 137],
+    ['Leeu Gamka', 76], ['Laingsburg', 125], ['Touws River', 83], ['Worcester', 76],
+    ['Wellington', 63], ['V&A Waterfront', 80]
+  ];
+  var PARYS_AT = [-26.903, 27.457];
+  var MILESTONES = [
+    { id: 'm0', label: '96 km' },
+    { id: 'm1', label: '160 km' },
+    { id: 'm2', label: '3 days of 120 km' },
+    { id: 'm3', label: '200 km' },
+    { id: 'm4', label: '300 km' },
+    { id: 'm5', label: '400 km' },
+    { id: 'm6', label: '600 km' }
+  ];
+  var PACKING = [
+    'Lights, front and rear', 'Spare lights', 'Reflective vest', '2 tubes and plugs',
+    'Pump', 'Multitool', '3 water bottles or more', 'Food', 'Rain jacket',
+    'ID and medical card', 'Power bank', 'Support vehicle contact'
+  ];
+  var DEFAULTS = {
+    target: '2027-04-02',
+    longest: 96,
+    milestones: { m0: true },
+    packing: {},
+    ride: { speed: 22, sleep: 6, brk: 10, start: '2027-04-02T05:00', plan: 'stages' },
+    layers: { stage0: true, stage1: true, stage2: true, zones: true, towns: true, overnight: true, plan: false },
+    basemap: 'street'
+  };
+
+  // ---------- helpers ----------
+  function $(id) { return document.getElementById(id); }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  function fmtDT(d) {
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function fmtHM(hours) {
+    var mins = Math.round(hours * 60);
+    return Math.floor(mins / 60) + ' h ' + pad(mins % 60) + ' min';
+  }
+
+  function fmtElapsed(ms) {
+    var mins = Math.round(ms / 60000);
+    return Math.floor(mins / 1440) + ' d ' + Math.floor((mins % 1440) / 60) + ' h ' + pad(mins % 60) + ' min';
+  }
+
+  function isDark(d) {
+    var m = d.getHours() * 60 + d.getMinutes();
+    return m >= DARK_FROM || m <= DARK_UNTIL;
+  }
+
+  function popup(title, text) {
+    var box = el('div', 'popup');
+    box.appendChild(el('strong', null, title));
+    if (text) box.appendChild(el('p', null, text));
+    return box;
+  }
+
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  function merge(base, saved) {
+    Object.keys(saved || {}).forEach(function (k) {
+      if (!(k in base)) return;
+      var sv = saved[k];
+      if (sv && typeof sv === 'object' && !Array.isArray(sv) && base[k] && typeof base[k] === 'object') {
+        Object.keys(sv).forEach(function (kk) { base[k][kk] = sv[kk]; });
+      } else if (typeof sv === typeof base[k]) {
+        base[k] = sv;
+      }
+    });
+    return base;
+  }
+
+  function loadStore() {
+    try {
+      var raw = window.localStorage.getItem(STORE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (e) { return {}; }
+  }
+
+  var state = merge(clone(DEFAULTS), loadStore());
+
+  function saveStore() {
+    try { window.localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* storage blocked: keep in memory */ }
+  }
+
+  function showBootError(msg) {
+    var b = $('boot-error');
+    b.textContent = msg;
+    b.hidden = false;
+  }
+
+  var D = window.DATA;
+  if (!D || !Array.isArray(D.stages) || !Array.isArray(D.towns) || !Array.isArray(D.zones)) {
+    showBootError('data.js did not load or has an unexpected shape.');
+    return;
+  }
+
+  // ---------- data prep ----------
+  var MAIN = D.towns.filter(function (t) { return t.main; });
+  var ALL_LINE = [];
+  D.stages.forEach(function (s) { s.line.forEach(function (p) { ALL_LINE.push(p); }); });
+  var TOTAL_KM = D.stages.reduce(function (sum, s) { return sum + s.km; }, 0);
+
+  function townAt(name) {
+    if (name === 'Parys') return PARYS_AT;
+    for (var i = 0; i < D.towns.length; i++) {
+      var t = D.towns[i];
+      if (t.name === name || t.name.endsWith(': ' + name)) return t.at;
+    }
+    return null;
+  }
+  var PLAN_STOPS = PLAN.map(function (p) { return { name: p[0], km: p[1], at: townAt(p[0]) }; });
+
+  function nearestIndex(pt) {
+    var best = 0, bd = Infinity, cos = Math.cos(pt[0] * Math.PI / 180);
+    for (var i = 0; i < ALL_LINE.length; i++) {
+      var dLat = ALL_LINE[i][0] - pt[0];
+      var dLon = (ALL_LINE[i][1] - pt[1]) * cos;
+      var d = dLat * dLat + dLon * dLon;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
+  // Zone geometry: slice of concatenated stage lines between nearest points to from and to.
+  function zoneLine(z) {
+    var a = nearestIndex(z.from), b = nearestIndex(z.to);
+    var line = ALL_LINE.slice(Math.min(a, b), Math.max(a, b) + 1);
+    return line.length < 2 ? [z.from, z.to] : line;
+  }
+
+  function haversineKm(a, b) {
+    var R = 6371, toR = Math.PI / 180;
+    var dLat = (b[0] - a[0]) * toR, dLon = (b[1] - a[1]) * toR;
+    var s = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(a[0] * toR) * Math.cos(b[0] * toR) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.asin(Math.sqrt(s));
+  }
+
+  // Cumulative distance (km) along each stage line, for flyover interpolation.
+  var STAGE_CUM = D.stages.map(function (s) {
+    var cum = [0];
+    for (var i = 1; i < s.line.length; i++) cum.push(cum[i - 1] + haversineKm(s.line[i - 1], s.line[i]));
+    return cum;
+  });
+  var STAGE_LEN = STAGE_CUM.map(function (c) { return c[c.length - 1]; });
+  var LINE_LEN = STAGE_LEN.reduce(function (a, b) { return a + b; }, 0);
+  var KM_BEFORE = [];
+  (function () {
+    var acc = 0;
+    D.stages.forEach(function (s, i) { KM_BEFORE[i] = acc; acc += s.km; });
+  })();
+
+  function pointAt(stage, dist) {
+    var line = D.stages[stage].line, cum = STAGE_CUM[stage];
+    if (dist <= 0) return line[0];
+    if (dist >= cum[cum.length - 1]) return line[line.length - 1];
+    var k = 1;
+    while (cum[k] < dist) k++;
+    var seg = cum[k] - cum[k - 1];
+    var t = seg > 0 ? (dist - cum[k - 1]) / seg : 0;
+    return [line[k - 1][0] + (line[k][0] - line[k - 1][0]) * t, line[k - 1][1] + (line[k][1] - line[k - 1][1]) * t];
+  }
+
+  // ---------- ride model ----------
+  function rideStart() {
+    var d = new Date(state.ride.start);
+    return isNaN(d.getTime()) ? new Date(2027, 3, 2, 5, 0) : d;
+  }
+
+  // legs: [{label, km, arriveAt}]. Sleep after every leg except the last.
+  function simulate(legs, o) {
+    var total = legs.reduce(function (s, l) { return s + l.km; }, 0);
+    var t = o.start, rows = [];
+    legs.forEach(function (leg, i) {
+      var last = i === legs.length - 1;
+      var rideH = leg.km / o.speed + o.brk * (leg.km / total);
+      var depart = t;
+      var arrive = new Date(depart.getTime() + rideH * MS_HOUR);
+      var sleepH = last ? 0 : o.sleep;
+      rows.push({ label: leg.label, arriveAt: leg.arriveAt, km: leg.km, rideH: rideH, depart: depart, arrive: arrive, dark: isDark(arrive), sleepH: sleepH });
+      t = new Date(arrive.getTime() + sleepH * MS_HOUR);
+    });
+    return { rows: rows, start: o.start, finish: rows[rows.length - 1].arrive };
+  }
+
+  function rideOpts() {
+    return { start: rideStart(), speed: +state.ride.speed, sleep: +state.ride.sleep, brk: +state.ride.brk };
+  }
+
+  function stageLegs() {
+    return D.stages.map(function (s, i) {
+      return { label: s.name, km: s.km, arriveAt: MAIN[i + 1] ? MAIN[i + 1].name : 'Stop ' + (i + 1) };
+    });
+  }
+
+  function stageSim() { return simulate(stageLegs(), rideOpts()); }
+
+  // ---------- map ----------
+  var map = null;
+  var overlays = {};
+  var baseLayer = null;
+  var scaleCtl = null;
+  var scaleOn = false;
+  var locateDot = null;
+  var zoneLayers = [];
+  var stageLayers = [];
+  var flyMarker = null;
+  var dimEl = null;
+
+  function visibleSheetHeight() {
+    if (document.body.classList.contains('sheet-down')) return 52;
+    var open = document.querySelector('.sheet:not([hidden])');
+    return open ? open.offsetHeight : 0;
+  }
+
+  function fitTo(bounds, maxZoom) {
+    if (!map) return;
+    var desktop = window.matchMedia('(min-width: 900px)').matches;
+    map.fitBounds(bounds, {
+      paddingTopLeft: [20, 20],
+      paddingBottomRight: desktop ? [20, 20] : [20, visibleSheetHeight() + 80],
+      maxZoom: maxZoom || 12
+    });
+  }
+
+  function setBasemap(key) {
+    var b = BASEMAPS.filter(function (x) { return x.key === key; })[0] || BASEMAPS[0];
+    if (baseLayer) map.removeLayer(baseLayer);
+    baseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/' + b.service + '/MapServer/tile/{z}/{y}/{x}', {
+      attribution: 'Tiles (c) Esri',
+      maxZoom: 19
+    });
+    baseLayer.addTo(map);
+    state.basemap = b.key;
+    saveStore();
+  }
+
+  function setOverlay(key, on) {
+    var o = overlays[key];
+    if (!o) return;
+    if (on) {
+      if (!map.hasLayer(o.layer)) o.layer.addTo(map);
+    } else if (map.hasLayer(o.layer)) {
+      map.removeLayer(o.layer);
+    }
+    o.input.checked = on;
+    state.layers[key] = on;
+    saveStore();
+  }
+
+  function buildLayers() {
+    var list = $('layer-list');
+
+    function register(key, label, layer) {
+      var input = el('input');
+      input.type = 'checkbox';
+      input.id = 'lyr-' + key;
+      input.checked = !!state.layers[key];
+      var row = el('label', 'check');
+      row.appendChild(input);
+      row.appendChild(el('span', null, label));
+      list.appendChild(row);
+      overlays[key] = { layer: layer, input: input };
+      if (input.checked) layer.addTo(map);
+      input.addEventListener('change', function () { setOverlay(key, input.checked); });
+    }
+
+    D.stages.forEach(function (s, i) {
+      var line = L.polyline(s.line, { color: s.color, weight: 5, opacity: 0.9 });
+      line.bindPopup(popup(s.name, s.km + ' km. Planning line only.'));
+      stageLayers[i] = line;
+      register('stage' + i, s.name + ' (' + s.km + ' km)', line);
+    });
+
+    var zg = L.layerGroup();
+    D.zones.forEach(function (z, i) {
+      var lv = ZONE_LEVELS[z.level] || ZONE_LEVELS.p;
+      var pl = L.polyline(zoneLine(z), {
+        color: lv.color, weight: 7, opacity: 0.85,
+        dashArray: z.level === 'p' ? '8 6' : null
+      });
+      pl.bindPopup(popup(z.label, lv.label + '. Approximate zone.'));
+      zoneLayers[i] = pl;
+      zg.addLayer(pl);
+    });
+    register('zones', 'Caution zones (' + D.zones.length + ')', zg);
+
+    var townG = L.layerGroup(), overG = L.layerGroup(), planG = L.layerGroup();
+    var nonMainCount = 0;
+    D.towns.forEach(function (t) {
+      if (t.main) {
+        overG.addLayer(L.marker(t.at, {
+          icon: L.divIcon({ className: 'ov-marker', html: '<span class="ov-diamond"></span>', iconSize: [18, 18], iconAnchor: [9, 9] }),
+          alt: t.name, title: t.name
+        }).bindPopup(popup(t.name, 'Overnight stop')));
+      } else {
+        nonMainCount++;
+        townG.addLayer(L.circleMarker(t.at, { radius: 5, color: '#1b1b21', weight: 2, fillColor: '#6c757d', fillOpacity: 1 })
+          .bindPopup(popup(t.name, 'Town')));
+      }
+    });
+    PLAN_STOPS.forEach(function (p, i) {
+      if (!p.at) return;
+      planG.addLayer(L.circleMarker(p.at, { radius: 7, color: '#ffffff', weight: 2, fillColor: ACCENT, fillOpacity: 1 })
+        .bindPopup(popup('Day ' + (i + 1) + ': ' + p.name, p.km + ' km from previous stop (approximate)')));
+    });
+
+    register('towns', 'Towns (' + nonMainCount + ')', townG);
+    register('overnight', 'Overnight stops (' + MAIN.length + ')', overG);
+    register('plan', '14-day plan stops (' + PLAN_STOPS.length + ')', planG);
+  }
+
+  function buildLegend() {
+    var ul = $('legend');
+    ul.replaceChildren();
+    D.stages.forEach(function (s) {
+      var li = el('li');
+      var sw = el('span', 'swatch');
+      sw.style.background = s.color;
+      li.appendChild(sw);
+      li.appendChild(el('span', null, s.name + ', ' + s.km + ' km'));
+      ul.appendChild(li);
+    });
+    Object.keys(ZONE_LEVELS).forEach(function (k) {
+      var li = el('li');
+      var sw = el('span', 'swatch');
+      sw.style.background = ZONE_LEVELS[k].color;
+      li.appendChild(sw);
+      li.appendChild(el('span', null, ZONE_LEVELS[k].label));
+      ul.appendChild(li);
+    });
+    var markers = [
+      ['lg-town', 'Town'],
+      ['lg-ov', 'Overnight stop'],
+      ['lg-plan', '14-day plan stop']
+    ];
+    markers.forEach(function (m) {
+      var li = el('li');
+      var sym = el('span', m[0]);
+      li.appendChild(sym);
+      li.appendChild(el('span', null, m[1]));
+      ul.appendChild(li);
+    });
+  }
+
+  function focusZone(i) {
+    setOverlay('zones', true);
+    var pl = zoneLayers[i];
+    var b = pl.getBounds();
+    fitTo(b, 13);
+    pl.openPopup(b.getCenter());
+  }
+
+  function buildZoneList() {
+    var ul = $('zone-list');
+    D.zones.forEach(function (z, i) {
+      var lv = ZONE_LEVELS[z.level] || ZONE_LEVELS.p;
+      var li = el('li');
+      var btn = el('button', 'zone-btn');
+      btn.type = 'button';
+      btn.setAttribute('aria-label', 'Zoom to caution zone. ' + lv.label + '. ' + z.label);
+      btn.appendChild(el('span', 'chip chip-' + (z.level in ZONE_LEVELS ? z.level : 'p'), lv.label));
+      btn.appendChild(el('span', 'zone-text', z.label));
+      btn.addEventListener('click', function () { focusZone(i); });
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  }
+
+  function buildBasemapList() {
+    var list = $('basemap-list');
+    BASEMAPS.forEach(function (b) {
+      var input = el('input');
+      input.type = 'radio';
+      input.name = 'basemap';
+      input.value = b.key;
+      input.checked = state.basemap === b.key;
+      input.addEventListener('change', function () { if (input.checked) setBasemap(b.key); });
+      var row = el('label', 'check');
+      row.appendChild(input);
+      row.appendChild(el('span', null, b.label));
+      list.appendChild(row);
+    });
+  }
+
+  function locateMe() {
+    var msg = $('locate-msg');
+    if (!navigator.geolocation) {
+      msg.textContent = 'Location is not available in this browser.';
+      return;
+    }
+    msg.textContent = 'Finding you...';
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      var ll = [pos.coords.latitude, pos.coords.longitude];
+      if (!locateDot) {
+        locateDot = L.circleMarker(ll, { radius: 8, color: '#ffffff', weight: 3, fillColor: '#1c7ed6', fillOpacity: 1 }).addTo(map);
+      } else {
+        locateDot.setLatLng(ll);
+      }
+      map.setView(ll, Math.max(map.getZoom(), 13));
+      msg.textContent = 'Showing your position. Accuracy about ' + Math.round(pos.coords.accuracy) + ' m.';
+    }, function (err) {
+      msg.textContent = 'Location error: ' + (err && err.message ? err.message : 'permission denied or unavailable') + '.';
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  }
+
+  function toggleScale() {
+    scaleOn = !scaleOn;
+    if (scaleOn) scaleCtl.addTo(map); else scaleCtl.remove();
+    $('btn-scale').setAttribute('aria-pressed', scaleOn ? 'true' : 'false');
+  }
+
+  function wireMapButtons() {
+    $('btn-fit').addEventListener('click', function () { fitTo(L.latLngBounds(ALL_LINE), 10); });
+    [0, 1, 2].forEach(function (i) {
+      $('btn-focus-' + i).addEventListener('click', function () {
+        setOverlay('stage' + i, true);
+        fitTo(L.latLngBounds(D.stages[i].line), 12);
+      });
+    });
+    $('btn-locate').addEventListener('click', locateMe);
+    $('btn-scale').addEventListener('click', toggleScale);
+  }
+
+  // ---------- flyover ----------
+  var flyF = 0;
+  var flyPlaying = false;
+  var flyRaf = null;
+  var flyLast = 0;
+
+  function flyState(f) {
+    var target = Math.min(1, Math.max(0, f)) * LINE_LEN;
+    var i = 0, acc = 0;
+    while (i < D.stages.length - 1 && target > acc + STAGE_LEN[i]) { acc += STAGE_LEN[i]; i++; }
+    var within = STAGE_LEN[i] > 0 ? Math.min(1, (target - acc) / STAGE_LEN[i]) : 0;
+    return { stage: i, within: within, latlng: pointAt(i, within * STAGE_LEN[i]) };
+  }
+
+  function stat(value, label) {
+    var d = el('span', 'stat');
+    d.appendChild(el('b', null, value));
+    d.appendChild(el('small', null, label));
+    return d;
+  }
+
+  function flyRender(sim) {
+    var st = flyState(flyF);
+    var row = sim.rows[st.stage];
+    var t = new Date(row.depart.getTime() + st.within * row.rideH * MS_HOUR);
+    var kmDone = KM_BEFORE[st.stage] + st.within * D.stages[st.stage].km;
+    var night = isDark(t);
+    var dim = night && (flyPlaying || flyF > 0);
+    if (flyMarker) flyMarker.setLatLng(st.latlng);
+    if (dimEl) dimEl.classList.toggle('is-night', dim);
+    var readout = $('fly-readout');
+    var clock = fmtDT(t).split(' ');
+    readout.replaceChildren(
+      stat(kmDone.toFixed(0) + ' km', 'of ' + TOTAL_KM + ', stage ' + (st.stage + 1)),
+      stat(clock[1], clock[0]),
+      stat(night ? 'Night' : 'Day', 'light')
+    );
+    $('fly-scrub').value = String(Math.round(flyF * 1000));
+  }
+
+  function flyStep(ts) {
+    if (!flyPlaying) return;
+    if (!flyLast) flyLast = ts;
+    var dt = (ts - flyLast) / 1000;
+    flyLast = ts;
+    flyF += dt / FLY_SECONDS;
+    if (flyF >= 1) {
+      flyF = 1;
+      flyPlaying = false;
+      $('fly-play').textContent = 'Play';
+      $('fly-play').setAttribute('aria-pressed', 'false');
+      flyRender(stageSim());
+      return;
+    }
+    flyRender(stageSim());
+    flyRaf = window.requestAnimationFrame(flyStep);
+  }
+
+  function flyPause() {
+    flyPlaying = false;
+    if (flyRaf) window.cancelAnimationFrame(flyRaf);
+    $('fly-play').textContent = 'Play';
+    $('fly-play').setAttribute('aria-pressed', 'false');
+  }
+
+  function buildFlyover() {
+    var panel = $('panel-map');
+    var sec = el('div', 'fly-panel');
+    sec.appendChild(el('h2', null, 'Flyover'));
+    var btn = el('button', 'btn is-primary fly-btn', 'Play');
+    btn.type = 'button';
+    btn.id = 'fly-play';
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('click', function () {
+      if (flyPlaying) { flyPause(); return; }
+      if (flyF >= 1) flyF = 0;
+      flyPlaying = true;
+      flyLast = 0;
+      btn.textContent = 'Pause';
+      btn.setAttribute('aria-pressed', 'true');
+      flyRaf = window.requestAnimationFrame(flyStep);
+    });
+    var scrub = el('input');
+    scrub.type = 'range';
+    scrub.id = 'fly-scrub';
+    scrub.min = '0';
+    scrub.max = '1000';
+    scrub.step = '1';
+    scrub.value = '0';
+    scrub.setAttribute('aria-label', 'Flyover position along the route');
+    scrub.addEventListener('input', function () {
+      flyPause();
+      flyF = (+scrub.value) / 1000;
+      flyRender(stageSim());
+    });
+    var readout = el('div', 'stats');
+    readout.id = 'fly-readout';
+    readout.setAttribute('role', 'group');
+    readout.setAttribute('aria-label', 'Flyover position');
+    var row = el('div', 'fly-controls');
+    row.appendChild(btn);
+    row.appendChild(scrub);
+    sec.appendChild(readout);
+    sec.appendChild(row);
+    panel.insertBefore(sec, panel.querySelector('h2'));
+  }
+
+  function initFlyover() {
+    buildFlyover();
+    dimEl = el('div', 'dim-overlay');
+    $('map-wrap').appendChild(dimEl);
+    flyMarker = L.marker(D.stages[0].line[0], {
+      icon: L.divIcon({ className: 'ov-marker', html: '<span class="rider-dot" style="display:block"></span>', iconSize: [16, 16], iconAnchor: [8, 8] }),
+      interactive: false,
+      keyboard: false
+    }).addTo(map);
+    flyRender(stageSim());
+  }
+
+  function initMap() {
+    map = L.map('map', { zoomControl: false });
+    map.setView([-29.0, 24.0], 5);
+    L.control.zoom({ position: 'topright' }).addTo(map);
+    scaleCtl = L.control.scale({ imperial: false, position: 'topleft' });
+    setBasemap(state.basemap);
+    buildLayers();
+    buildLegend();
+    buildZoneList();
+    buildBasemapList();
+    wireMapButtons();
+    initFlyover();
+    fitTo(L.latLngBounds(ALL_LINE), 10);
+  }
+
+  // ---------- tabs ----------
+  var tabButtons = Array.prototype.slice.call(document.querySelectorAll('.tabbar [data-tab]'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('.sheet'));
+
+  function showTab(name) {
+    tabButtons.forEach(function (b) {
+      var on = b.getAttribute('data-tab') === name;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    });
+    panels.forEach(function (p) { p.hidden = p.getAttribute('data-tab') !== name; });
+  }
+
+  function setSheet(down) {
+    document.body.classList.toggle('sheet-down', down);
+    panels.forEach(function (p) {
+      var h = p.querySelector('.grab');
+      h.setAttribute('aria-expanded', down ? 'false' : 'true');
+      h.setAttribute('aria-label', down ? 'Open panel' : 'Collapse panel to show more map');
+      if (down) p.scrollTop = 0;
+    });
+  }
+
+  panels.forEach(function (p) {
+    var h = el('button', 'grab');
+    h.type = 'button';
+    h.addEventListener('click', function () { setSheet(!document.body.classList.contains('sheet-down')); });
+    p.insertBefore(h, p.firstChild);
+  });
+  setSheet(false);
+
+  tabButtons.forEach(function (b, idx) {
+    b.addEventListener('click', function () {
+      var active = b.getAttribute('aria-selected') === 'true';
+      setSheet(active ? !document.body.classList.contains('sheet-down') : false);
+      showTab(b.getAttribute('data-tab'));
+    });
+    b.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        var next = tabButtons[(idx + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
+        next.focus();
+        next.click();
+        e.preventDefault();
+      }
+    });
+  });
+
+  // ---------- ride ----------
+  function renderRide() {
+    var r = state.ride;
+    var opts = rideOpts();
+    var legs;
+    if (r.plan === 'days') {
+      legs = PLAN_STOPS.map(function (p, i) { return { label: 'Day ' + (i + 1), km: p.km, arriveAt: p.name }; });
+    } else {
+      legs = stageLegs();
+    }
+    var sim = simulate(legs, opts);
+    var dark = sim.rows.filter(function (x) { return x.dark; }).length;
+    $('ride-summary').replaceChildren(
+      stat(fmtElapsed(sim.finish - opts.start), 'total time'),
+      stat(fmtDT(sim.finish), 'finish'),
+      stat(String(dark), 'dark arrivals')
+    );
+
+    var ol = $('ride-out');
+    ol.replaceChildren();
+    sim.rows.forEach(function (row, i) {
+      var li = el('li', 'ride-row');
+      if (r.plan !== 'days') li.style.setProperty('--stage', D.stages[i].color);
+      li.appendChild(el('h3', null, row.label + ' (' + row.km + ' km)'));
+      li.appendChild(el('p', null, 'Leave ' + fmtDT(row.depart) + '. Time on road incl. breaks ' + fmtHM(row.rideH) + '.'));
+      var arr = el('p', null, 'Arrive ' + row.arriveAt + ': ' + fmtDT(row.arrive) + '. ');
+      if (row.dark) arr.appendChild(el('span', 'flag-dark', 'In the dark'));
+      li.appendChild(arr);
+      if (row.sleepH > 0) li.appendChild(el('p', 'muted', 'Sleep ' + row.sleepH + ' h at ' + row.arriveAt + '.'));
+      ol.appendChild(li);
+    });
+    $('btn-plan-stages').setAttribute('aria-pressed', r.plan === 'days' ? 'false' : 'true');
+    $('btn-plan-days').setAttribute('aria-pressed', r.plan === 'days' ? 'true' : 'false');
+    if (flyMarker) flyRender(stageSim());
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  }
+
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = el('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function downloadGpx(i) {
+    var s = D.stages[i];
+    var pts = s.line.map(function (p) {
+      return '      <trkpt lat="' + p[0].toFixed(6) + '" lon="' + p[1].toFixed(6) + '"/>';
+    }).join('\n');
+    var xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<gpx version="1.1" creator="Ambition 2027 planning sketch" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+      '  <metadata><name>' + esc(s.name) + '</name><desc>Planning sketch, check before riding</desc></metadata>\n' +
+      '  <trk>\n    <name>' + esc(s.name) + '</name>\n    <trkseg>\n' + pts + '\n    </trkseg>\n  </trk>\n</gpx>\n';
+    downloadBlob(new Blob([xml], { type: 'application/gpx+xml' }), 'stage-' + (i + 1) + '-planning-sketch.gpx');
+  }
+
+  function wireRide() {
+    var r = state.ride;
+    function bindRange(id, key, fmt) {
+      var input = $(id), out = $(id + '-out');
+      input.value = String(r[key]);
+      out.textContent = fmt(r[key]);
+      input.addEventListener('input', function () {
+        r[key] = +input.value;
+        out.textContent = fmt(r[key]);
+        saveStore();
+        renderRide();
+      });
+    }
+    bindRange('r-speed', 'speed', function (v) { return v + ' km/h'; });
+    bindRange('r-sleep', 'sleep', function (v) { return v + ' h'; });
+    bindRange('r-break', 'brk', function (v) { return v + ' h total'; });
+
+    var start = $('r-start');
+    start.value = r.start;
+    start.addEventListener('change', function () {
+      if (!start.value) return;
+      r.start = start.value;
+      saveStore();
+      renderRide();
+    });
+
+    function setMode(mode) {
+      r.plan = mode;
+      saveStore();
+      renderRide();
+    }
+    $('btn-plan-stages').addEventListener('click', function () { setMode('stages'); });
+    $('btn-plan-days').addEventListener('click', function () { setMode('days'); });
+
+    var gl = $('gpx-list');
+    D.stages.forEach(function (s, i) {
+      var btn = el('button', 'btn', 'Stage ' + (i + 1));
+      btn.type = 'button';
+      btn.setAttribute('aria-label', 'Download GPX for ' + s.name + '. Planning sketch, check before riding.');
+      btn.addEventListener('click', function () { downloadGpx(i); });
+      gl.appendChild(btn);
+    });
+    renderRide();
+  }
+
+  // ---------- train ----------
+  function daysToTarget() {
+    var target = new Date(state.target + 'T00:00:00');
+    if (isNaN(target.getTime())) return null;
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.round((target.getTime() - today.getTime()) / 86400000);
+  }
+
+  function targetLabel() {
+    var t = new Date(state.target + 'T00:00:00');
+    if (isNaN(t.getTime())) return state.target;
+    return t.getDate() + ' ' + MONTHS[t.getMonth()] + ' ' + t.getFullYear();
+  }
+
+  function renderCountdown() {
+    var days = daysToTarget();
+    var msg;
+    if (days === null) msg = 'Pick a valid target date.';
+    else if (days > 0) msg = days + ' days to go';
+    else if (days === 0) msg = 'Target day is today';
+    else msg = 'Target date passed ' + (-days) + ' days ago';
+    $('countdown').textContent = msg;
+  }
+
+  function renderProgress() {
+    var done = MILESTONES.filter(function (m) { return state.milestones[m.id]; }).length;
+    var pct = Math.round(done / MILESTONES.length * 100);
+    $('ms-bar').style.transform = 'scaleX(' + pct / 100 + ')';
+    $('ms-track').setAttribute('aria-valuenow', String(done));
+    $('ms-count').textContent = done + ' of ' + MILESTONES.length + ' milestones done';
+  }
+
+  function buildMilestones() {
+    var ul = $('ms-list');
+    MILESTONES.forEach(function (m) {
+      var input = el('input');
+      input.type = 'checkbox';
+      input.id = 'ms-' + m.id;
+      input.checked = !!state.milestones[m.id];
+      input.addEventListener('change', function () {
+        state.milestones[m.id] = input.checked;
+        saveStore();
+        renderProgress();
+      });
+      var lab = el('label', 'check');
+      lab.appendChild(input);
+      lab.appendChild(el('span', null, m.label));
+      var li = el('li');
+      li.appendChild(lab);
+      ul.appendChild(li);
+    });
+    renderProgress();
+  }
+
+  function renderPackCount() {
+    var done = PACKING.filter(function (_, i) { return state.packing['p' + i]; }).length;
+    $('pk-count').textContent = done + ' of ' + PACKING.length + ' packed';
+  }
+
+  function buildPacking() {
+    var ul = $('pk-list');
+    PACKING.forEach(function (label, i) {
+      var key = 'p' + i;
+      var input = el('input');
+      input.type = 'checkbox';
+      input.id = 'pk-' + i;
+      input.checked = !!state.packing[key];
+      input.addEventListener('change', function () {
+        state.packing[key] = input.checked;
+        saveStore();
+        renderPackCount();
+      });
+      var lab = el('label', 'check');
+      lab.appendChild(input);
+      lab.appendChild(el('span', null, label));
+      var li = el('li');
+      li.appendChild(lab);
+      ul.appendChild(li);
+    });
+    renderPackCount();
+  }
+
+  // "Can I do it?" gauge
+  function renderGauge() {
+    var longest = +state.longest;
+    var input = $('g-longest');
+    var out = $('g-out');
+    out.replaceChildren();
+    if (!(longest > 0)) {
+      out.textContent = 'Enter your longest ride in km (above 0).';
+      return;
+    }
+    var plans = [
+      { label: '3 stages', biggest: Math.max.apply(null, D.stages.map(function (s) { return s.km; })), note: 'biggest stage' },
+      { label: '14 days', biggest: Math.max.apply(null, PLAN.map(function (p) { return p[1]; })), note: 'biggest day' }
+    ];
+    plans.forEach(function (p) {
+      var ratio = p.biggest / longest;
+      var wrap = el('div', 'gauge');
+      wrap.appendChild(el('h3', null, p.label));
+      wrap.appendChild(el('p', null, p.note + ': ' + p.biggest + ' km, ' + ratio.toFixed(1) + 'x your longest ride.'));
+      var track = el('div', 'bar-track');
+      track.setAttribute('role', 'img');
+      track.setAttribute('aria-label', 'Your longest ride is ' + Math.round(Math.min(100, longest / p.biggest * 100)) + ' percent of the ' + p.note + ' for ' + p.label);
+      var fill = el('div', 'bar-fill');
+      fill.style.transform = 'scaleX(' + Math.min(1, longest / p.biggest).toFixed(3) + ')';
+      track.appendChild(fill);
+      wrap.appendChild(track);
+      out.appendChild(wrap);
+    });
+    input.value = String(state.longest);
+  }
+
+  // Share card (canvas, no map tiles, so it stays untainted)
+  function fitFont(ctx, text, maxW, size, weight) {
+    var s = size;
+    do {
+      ctx.font = weight + ' ' + s + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      if (ctx.measureText(text).width <= maxW) break;
+      s -= 2;
+    } while (s > 20);
+    return s;
+  }
+
+  function drawCard(canvas) {
+    var ctx = canvas.getContext('2d');
+    canvas.width = CARD_W;
+    canvas.height = CARD_H;
+    ctx.fillStyle = '#f6f1ea';
+    ctx.fillRect(0, 0, CARD_W, CARD_H);
+
+    var title = "Markus's 2027 Ambition";
+    fitFont(ctx, title, CARD_W - 160, 84, 'bold');
+    ctx.fillStyle = '#1b1b21';
+    ctx.textAlign = 'left';
+    ctx.fillText(title, 80, 150);
+    ctx.font = '40px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#5d5a55';
+    ctx.fillText('Midstream to V&A Waterfront, Cape Town', 80, 215);
+
+    // route box
+    var x0 = 80, y0 = 280, bw = CARD_W - 160, bh = 760;
+    var minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+    ALL_LINE.forEach(function (p) {
+      if (p[0] < minLat) minLat = p[0];
+      if (p[0] > maxLat) maxLat = p[0];
+      if (p[1] < minLon) minLon = p[1];
+      if (p[1] > maxLon) maxLon = p[1];
+    });
+    var midLat = (minLat + maxLat) / 2;
+    var lonSpan = (maxLon - minLon) * Math.cos(midLat * Math.PI / 180);
+    var latSpan = maxLat - minLat;
+    var scale = Math.min(bw / lonSpan, bh / latSpan);
+    var offX = x0 + (bw - lonSpan * scale) / 2;
+    var offY = y0 + (bh - latSpan * scale) / 2;
+    function project(p) {
+      return [
+        offX + (p[1] - minLon) * Math.cos(midLat * Math.PI / 180) * scale,
+        offY + (maxLat - p[0]) * scale
+      ];
+    }
+
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 10;
+    D.stages.forEach(function (s) {
+      ctx.beginPath();
+      s.line.forEach(function (p, i) {
+        var q = project(p);
+        if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+      });
+      ctx.strokeStyle = s.color;
+      ctx.stroke();
+    });
+    var a = project(D.stages[0].line[0]);
+    var last = D.stages[D.stages.length - 1].line;
+    var b = project(last[last.length - 1]);
+    ctx.fillStyle = '#1b1b21';
+    [a, b].forEach(function (q) {
+      ctx.beginPath();
+      ctx.arc(q[0], q[1], 12, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // stats
+    ctx.textAlign = 'left';
+    ctx.fillStyle = ACCENT;
+    ctx.font = 'bold 120px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(TOTAL_KM + ' km', 80, 1180);
+    ctx.fillStyle = '#1b1b21';
+    var days = daysToTarget();
+    var daysText = days === null ? 'Pick a target date' : days > 0 ? days + ' days to go' : days === 0 ? 'Target day is today' : 'Target date passed';
+    ctx.font = '48px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(daysText, 80, 1250);
+    ctx.fillStyle = '#5d5a55';
+    ctx.font = '36px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Target: ' + targetLabel(), 80, 1305);
+    ctx.textAlign = 'right';
+    ctx.font = '26px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Planning sketch, check before riding', CARD_W - 80, 1305);
+    return canvas;
+  }
+
+  function renderShare() {
+    drawCard($('share-canvas'));
+  }
+
+  function saveCard() {
+    var canvas = drawCard(document.createElement('canvas'));
+    var msg = $('share-msg');
+    var name = 'ambition-2027-share.png';
+    canvas.toBlob(function (blob) {
+      if (!blob) { msg.textContent = 'Could not make the image.'; return; }
+      var canShareFile = false;
+      try {
+        var file = new File([blob], name, { type: 'image/png' });
+        canShareFile = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] }));
+        if (canShareFile) {
+          msg.textContent = 'Opening share sheet...';
+          navigator.share({ files: [file], title: "Markus's 2027 Ambition" }).then(function () {
+            msg.textContent = 'Shared.';
+          }).catch(function (err) {
+            if (err && err.name === 'AbortError') { msg.textContent = 'Share cancelled.'; return; }
+            downloadBlob(blob, name);
+            msg.textContent = 'Share failed, PNG downloaded.';
+          });
+          return;
+        }
+      } catch (e) { /* fall through to download */ }
+      downloadBlob(blob, name);
+      msg.textContent = 'PNG downloaded.';
+    }, 'image/png');
+  }
+
+  function buildGauge() {
+    var panel = $('panel-train');
+    var sec = el('div', 'gauge-block');
+    sec.appendChild(el('h2', null, 'Can I do it?'));
+    var field = el('div', 'field');
+    var lab = el('label', null, 'Your longest ride (km)');
+    lab.setAttribute('for', 'g-longest');
+    var input = el('input');
+    input.type = 'number';
+    input.id = 'g-longest';
+    input.min = '1';
+    input.max = '1000';
+    input.step = '1';
+    input.value = String(state.longest);
+    input.addEventListener('input', function () {
+      var v = +input.value;
+      if (v > 0) { state.longest = v; saveStore(); }
+      renderGauge();
+    });
+    field.appendChild(lab);
+    field.appendChild(input);
+    sec.appendChild(field);
+    var out = el('div', 'gauge-out');
+    out.id = 'g-out';
+    sec.appendChild(out);
+    panel.appendChild(sec);
+    renderGauge();
+  }
+
+  function buildShare() {
+    var panel = $('panel-train');
+    var sec = el('div', 'share-block');
+    sec.appendChild(el('h2', null, 'Share card'));
+    var canvas = el('canvas', 'share-preview');
+    canvas.id = 'share-canvas';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Share card preview: route, total km, target date and days to go');
+    sec.appendChild(canvas);
+    var btn = el('button', 'btn is-primary', 'Save or share PNG');
+    btn.type = 'button';
+    btn.addEventListener('click', saveCard);
+    sec.appendChild(btn);
+    sec.appendChild(el('p', 'muted', 'Uses the share sheet where supported, otherwise downloads a PNG.'));
+    var msg = el('p', 'muted');
+    msg.id = 'share-msg';
+    msg.setAttribute('role', 'status');
+    sec.appendChild(msg);
+    panel.appendChild(sec);
+    renderShare();
+  }
+
+  function wireTrain() {
+    var t = $('t-target');
+    t.value = state.target;
+    t.addEventListener('change', function () {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(t.value)) return;
+      state.target = t.value;
+      saveStore();
+      renderCountdown();
+      renderShare();
+    });
+    buildMilestones();
+    buildPacking();
+    renderCountdown();
+    buildGauge();
+    buildShare();
+  }
+
+  // ---------- boot ----------
+  wireRide();
+  wireTrain();
+  if (typeof window.L === 'undefined') {
+    showBootError('Leaflet did not load. The map needs internet access to unpkg.com. Ride and Train still work.');
+  } else {
+    initMap();
+  }
+  showTab('map');
+  window.addEventListener('resize', function () { if (map) map.invalidateSize(); });
+})();

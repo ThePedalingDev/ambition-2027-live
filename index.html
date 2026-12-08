@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Markus's 2027 Ambition</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-title">
+    <h1>Markus's 2027 Ambition</h1>
+    <p>Midstream to V&amp;A Waterfront, Cape Town. Planning sketch.</p>
+  </header>
+
+  <div id="map-wrap">
+    <div id="map" role="region" aria-label="Route map"></div>
+  </div>
+  <p id="boot-error" class="boot-error" role="alert" hidden></p>
+
+  <nav class="tabbar" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" data-tab="map" id="tab-map" aria-controls="panel-map" aria-selected="true" tabindex="0">Map</button>
+    <button type="button" role="tab" data-tab="ride" id="tab-ride" aria-controls="panel-ride" aria-selected="false" tabindex="-1">Ride</button>
+    <button type="button" role="tab" data-tab="train" id="tab-train" aria-controls="panel-train" aria-selected="false" tabindex="-1">Train</button>
+  </nav>
+
+  <section class="sheet" data-tab="map" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
+    <h2>Map layers</h2>
+    <div id="layer-list" class="stack"></div>
+
+    <h2>Basemap</h2>
+    <div id="basemap-list" class="segmented" role="radiogroup" aria-label="Basemap"></div>
+
+    <h2>View</h2>
+    <div class="row">
+      <button type="button" class="btn" id="btn-fit">Fit whole route</button>
+      <button type="button" class="btn" id="btn-focus-0">Focus stage 1</button>
+      <button type="button" class="btn" id="btn-focus-1">Focus stage 2</button>
+      <button type="button" class="btn" id="btn-focus-2">Focus stage 3</button>
+      <button type="button" class="btn" id="btn-locate">Locate me</button>
+      <button type="button" class="btn" id="btn-scale" aria-pressed="false">Scale bar</button>
+    </div>
+    <p id="locate-msg" class="muted" role="status"></p>
+
+    <h2>Legend</h2>
+    <ul id="legend" class="legend"></ul>
+    <p class="muted">Unmarked road is not confirmed safe.</p>
+
+    <h2>Caution zones</h2>
+    <p class="muted">Tap a zone to zoom to it. Zones are approximate.</p>
+    <ul id="zone-list" class="zone-list"></ul>
+  </section>
+
+  <section class="sheet" data-tab="ride" id="panel-ride" role="tabpanel" aria-labelledby="tab-ride" hidden>
+    <h2>Pace calculator</h2>
+    <div class="field">
+      <label for="r-speed">Moving speed <span id="r-speed-out" class="out">22 km/h</span></label>
+      <input type="range" id="r-speed" min="15" max="30" step="1" value="22">
+    </div>
+    <div class="field">
+      <label for="r-sleep">Sleep per stop <span id="r-sleep-out" class="out">6 h</span></label>
+      <input type="range" id="r-sleep" min="0" max="10" step="0.5" value="6">
+    </div>
+    <div class="field">
+      <label for="r-break">Short breaks, total <span id="r-break-out" class="out">10 h total</span></label>
+      <input type="range" id="r-break" min="0" max="20" step="0.5" value="10">
+    </div>
+    <div class="field">
+      <label for="r-start">Start date and time</label>
+      <input type="datetime-local" id="r-start" value="2027-04-02T05:00">
+    </div>
+
+    <h2>Plan</h2>
+    <div class="segmented" role="group" aria-label="Plan length">
+      <button type="button" class="btn" id="btn-plan-stages" aria-pressed="true">3 stages</button>
+      <button type="button" class="btn" id="btn-plan-days" aria-pressed="false">14 days</button>
+    </div>
+    <p class="muted">Short breaks are spread across legs by distance. Sleep is added at each stop except the finish. Arrivals from 19:00 to 05:30 are flagged.</p>
+    <div id="ride-summary" class="stats" aria-live="polite"></div>
+    <ol id="ride-out" class="ride-list"></ol>
+
+    <h2>Download GPX</h2>
+    <p class="muted">Planning sketch, check before riding</p>
+    <div id="gpx-list" class="segmented"></div>
+  </section>
+
+  <section class="sheet" data-tab="train" id="panel-train" role="tabpanel" aria-labelledby="tab-train" hidden>
+    <h2>Countdown</h2>
+    <div class="field">
+      <label for="t-target">Target date</label>
+      <input type="date" id="t-target" value="2027-04-02">
+    </div>
+    <p id="countdown" class="big" aria-live="polite"></p>
+
+    <h2>Milestones</h2>
+    <div id="ms-track" class="bar-track" role="progressbar" aria-label="Milestones done" aria-valuemin="0" aria-valuemax="7" aria-valuenow="1">
+      <div class="bar-fill" id="ms-bar"></div>
+    </div>
+    <p id="ms-count" class="muted"></p>
+    <ul id="ms-list" class="check-list"></ul>
+
+    <h2>Packing</h2>
+    <p id="pk-count" class="muted"></p>
+    <ul id="pk-list" class="check-list"></ul>
+  </section>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
