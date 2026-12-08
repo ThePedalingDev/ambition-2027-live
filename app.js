@@ -47,7 +47,7 @@
     longest: 96,
     milestones: { m0: true },
     packing: {},
-    ride: { speed: 22, sleep: 6, brk: 10, start: '2027-04-02T05:00', plan: 'stages' },
+    ride: { speed: 22, sleep: 6, brk: 10, stops: 15, start: '2027-04-02T05:00', plan: 'stages' },
     layers: { stage0: true, stage1: true, stage2: true, zones: true, towns: true, overnight: true, plan: false },
     basemap: 'street'
   };
@@ -172,21 +172,26 @@
   }
 
   // Cumulative distance (km) along each stage line, for flyover interpolation.
-  var STAGE_CUM = D.stages.map(function (s) {
-    var cum = [0];
-    for (var i = 1; i < s.line.length; i++) cum.push(cum[i - 1] + haversineKm(s.line[i - 1], s.line[i]));
-    return cum;
-  });
-  var STAGE_LEN = STAGE_CUM.map(function (c) { return c[c.length - 1]; });
-  var LINE_LEN = STAGE_LEN.reduce(function (a, b) { return a + b; }, 0);
-  var KM_BEFORE = [];
-  (function () {
-    var acc = 0;
-    D.stages.forEach(function (s, i) { KM_BEFORE[i] = acc; acc += s.km; });
-  })();
+  // A track is the goal ride's stages, or one loop as a single stage.
+  function makeTrack(stages) {
+    var t = { stages: stages, cum: [], len: [], before: [], total: 0, line: 0 };
+    stages.forEach(function (s, i) {
+      var cum = [0];
+      for (var k = 1; k < s.line.length; k++) cum.push(cum[k - 1] + haversineKm(s.line[k - 1], s.line[k]));
+      t.cum[i] = cum;
+      t.len[i] = cum[cum.length - 1];
+      t.line += t.len[i];
+      t.before[i] = t.total;
+      t.total += s.km;
+    });
+    return t;
+  }
+  var GOAL = makeTrack(D.stages);
+  var track = GOAL;
+  var picked = null; // the selected loop; null means the goal ride
 
   function pointAt(stage, dist) {
-    var line = D.stages[stage].line, cum = STAGE_CUM[stage];
+    var line = track.stages[stage].line, cum = track.cum[stage];
     if (dist <= 0) return line[0];
     if (dist >= cum[cum.length - 1]) return line[line.length - 1];
     var k = 1;
@@ -229,6 +234,36 @@
   }
 
   function stageSim() { return simulate(stageLegs(), rideOpts()); }
+
+  function loopSim() {
+    var o = rideOpts();
+    o.brk = +state.ride.stops / 60;
+    return simulate([{ label: picked.name, km: picked.km, arriveAt: 'back at the start' }], o);
+  }
+
+  function flySim() { return picked ? loopSim() : stageSim(); }
+
+  function loopLabel(r) { return r.name.indexOf(' km') > -1 ? r.name : r.name + ', ' + r.km + ' km'; }
+
+  // Map, Ride and Train all follow the ride picked in Loops.
+  function setPicked(r) {
+    flyPause();
+    picked = r;
+    track = r ? makeTrack([{ name: r.name, km: r.km, line: r.line, color: ACCENT }]) : GOAL;
+    flyF = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('.goal-only'), function (n) { n.hidden = !!r; });
+    Array.prototype.forEach.call(document.querySelectorAll('.loop-only'), function (n) { n.hidden = !r; });
+    $('ride-for').textContent = r ? loopLabel(r) : "Markus's 2027 Ambition, " + TOTAL_KM + ' km';
+    $('loop-info').textContent = r ? loopLabel(r) + (r.gravel === undefined ? '' : ', about ' + r.gravel + ' km gravel') : '';
+    if (dimEl) dimEl.classList.remove('is-night');
+    document.querySelector('.fly-panel').hidden = !(r || ambitionOn);
+    if (flyMarker) {
+      if (r || ambitionOn) flyMarker.addTo(map); else flyMarker.remove();
+    }
+    renderRide();
+    renderGauge();
+    renderShare();
+  }
 
   // ---------- map ----------
   var map = null;
@@ -513,8 +548,16 @@
       info.setAttribute('aria-pressed', areaOn ? 'true' : 'false');
       if (!areaOn) map.closePopup();
     });
-    map.on('click', function (e) { if (areaOn && ambitionOn) showArea(e.latlng); });
-    $('btn-fit').addEventListener('click', function () { clearLoop(); setAmbition(true); fitTo(L.latLngBounds(ALL_LINE), 10); });
+    map.on('click', function (e) {
+      if (avoidAdding) { placeZone(e.latlng); return; }
+      if (areaOn && ambitionOn) showArea(e.latlng);
+    });
+    $('btn-fit').addEventListener('click', function () {
+      if (picked) { fitTo(L.latLngBounds(picked.line), 13); return; }
+      clearLoop();
+      setAmbition(true);
+      fitTo(L.latLngBounds(ALL_LINE), 10);
+    });
     [0, 1, 2].forEach(function (i) {
       $('btn-focus-' + i).addEventListener('click', function () {
         clearLoop();
@@ -533,11 +576,11 @@
   var flyLast = 0;
 
   function flyState(f) {
-    var target = Math.min(1, Math.max(0, f)) * LINE_LEN;
+    var target = Math.min(1, Math.max(0, f)) * track.line;
     var i = 0, acc = 0;
-    while (i < D.stages.length - 1 && target > acc + STAGE_LEN[i]) { acc += STAGE_LEN[i]; i++; }
-    var within = STAGE_LEN[i] > 0 ? Math.min(1, (target - acc) / STAGE_LEN[i]) : 0;
-    return { stage: i, within: within, latlng: pointAt(i, within * STAGE_LEN[i]) };
+    while (i < track.stages.length - 1 && target > acc + track.len[i]) { acc += track.len[i]; i++; }
+    var within = track.len[i] > 0 ? Math.min(1, (target - acc) / track.len[i]) : 0;
+    return { stage: i, within: within, latlng: pointAt(i, within * track.len[i]) };
   }
 
   function stat(value, label) {
@@ -551,7 +594,7 @@
     var st = flyState(flyF);
     var row = sim.rows[st.stage];
     var t = new Date(row.depart.getTime() + st.within * row.rideH * MS_HOUR);
-    var kmDone = KM_BEFORE[st.stage] + st.within * D.stages[st.stage].km;
+    var kmDone = track.before[st.stage] + st.within * track.stages[st.stage].km;
     var night = isDark(t);
     var dim = night && (flyPlaying || flyF > 0);
     if (flyMarker) flyMarker.setLatLng(st.latlng);
@@ -559,7 +602,7 @@
     var readout = $('fly-readout');
     var clock = fmtDT(t).split(' ');
     readout.replaceChildren(
-      stat(kmDone.toFixed(0) + ' km', 'of ' + TOTAL_KM + ', stage ' + (st.stage + 1)),
+      stat(kmDone.toFixed(0) + ' km', 'of ' + track.total + (picked ? '' : ', stage ' + (st.stage + 1))),
       stat(clock[1], clock[0]),
       stat(night ? 'Night' : 'Day', 'light')
     );
@@ -577,10 +620,10 @@
       flyPlaying = false;
       $('fly-play').textContent = 'Play';
       $('fly-play').setAttribute('aria-pressed', 'false');
-      flyRender(stageSim());
+      flyRender(flySim());
       return;
     }
-    flyRender(stageSim());
+    flyRender(flySim());
     flyRaf = window.requestAnimationFrame(flyStep);
   }
 
@@ -619,7 +662,7 @@
     scrub.addEventListener('input', function () {
       flyPause();
       flyF = (+scrub.value) / 1000;
-      flyRender(stageSim());
+      flyRender(flySim());
     });
     var readout = el('div', 'stats');
     readout.id = 'fly-readout';
@@ -642,7 +685,7 @@
       interactive: false,
       keyboard: false
     }).addTo(map);
-    flyRender(stageSim());
+    flyRender(flySim());
   }
 
   function initMap() {
@@ -753,6 +796,17 @@
     var r = state.ride;
     var opts = rideOpts();
     var legs;
+    if (picked) {
+      var lap = loopSim(), row = lap.rows[0];
+      $('ride-summary').replaceChildren(
+        stat(fmtHM(row.rideH), 'incl. stops'),
+        stat(fmtDT(lap.finish).split(' ')[1], 'back home'),
+        stat(row.dark || isDark(row.depart) ? 'Yes' : 'No', 'in the dark')
+      );
+      $('ride-out').replaceChildren();
+      if (flyMarker) flyRender(lap);
+      return;
+    }
     if (r.plan === 'days') {
       legs = PLAN_STOPS.map(function (p, i) { return { label: 'Day ' + (i + 1), km: p.km, arriveAt: p.name }; });
     } else {
@@ -821,11 +875,14 @@
         out.textContent = fmt(r[key]);
         saveStore();
         renderRide();
+        renderShare();
       });
     }
     bindRange('r-speed', 'speed', function (v) { return v + ' km/h'; });
     bindRange('r-sleep', 'sleep', function (v) { return v + ' h'; });
     bindRange('r-break', 'brk', function (v) { return v + ' h total'; });
+    bindRange('r-stops', 'stops', function (v) { return v + ' min'; });
+    $('btn-loop-gpx').addEventListener('click', function () { if (picked) downloadGpx(picked, picked.id + '.gpx'); });
 
     var start = $('r-start');
     start.value = r.start;
@@ -872,17 +929,13 @@
   function setAmbition(on) {
     ambitionOn = on;
     ['stage0', 'stage1', 'stage2', 'zones', 'towns', 'overnight'].forEach(function (k) { setOverlay(k, on); });
-    if (!on) setOverlay('plan', false);
-    document.querySelector('.fly-panel').hidden = !on;
-    if (on) {
-      flyMarker.addTo(map);
-      subtitle("Markus's 2027 Ambition: Midstream to Cape Town. Planning sketch.");
-    } else {
-      flyPause();
-      flyMarker.remove();
-      dimEl.classList.remove('is-night');
+    if (!on) {
+      setOverlay('plan', false);
       map.closePopup();
+    } else {
+      subtitle("Markus's 2027 Ambition: Midstream to Cape Town");
     }
+    setPicked(on ? null : picked);
   }
 
   function showAmbition() {
@@ -897,17 +950,55 @@
     if (!map) return;
     setAmbition(false);
     clearLoop();
-    subtitle(r.name + ', ' + r.km + ' km. Planning sketch.');
+    setPicked(r);
+    subtitle(loopLabel(r));
     loopLayer = L.layerGroup([
       L.polyline(r.line, { color: '#1b1b21', weight: 8, bubblingMouseEvents: false }),
       L.polyline(r.line, { color: ACCENT, weight: 4, bubblingMouseEvents: false })
-        .bindPopup(popup(r.name, r.km + ' km. Safety: not rated.')),
+        .bindPopup(popup(r.name, r.km + ' km')),
       L.circleMarker(r.line[0], { radius: 7, color: '#1b1b21', weight: 3, fillColor: '#f6f1ea', fillOpacity: 1, bubblingMouseEvents: false })
         .bindPopup(popup('Start and finish', r.name))
     ]).addTo(map);
     map.closePopup();
     if (!window.matchMedia('(min-width: 900px)').matches) setSheet(true);
     fitTo(L.latLngBounds(r.line), 13);
+  }
+
+  // Deleted loops are only hidden on this device, so they can be restored.
+  var GONE_KEY = 'ambition2027.deleted';
+  var gone = [];
+  try { gone = [].concat(JSON.parse(window.localStorage.getItem(GONE_KEY) || '[]')); } catch (e) { gone = []; }
+
+  var TAGS = { all: 'All', road: 'Road', gravel: 'Gravel', mtb: 'MTB', mixed: 'Mixed' };
+  var tagOn = 'all';
+
+  function tagText(r) { return (r.tags || []).map(function (t) { return TAGS[t]; }).join(' / '); }
+
+  function applyGone() {
+    var items = document.querySelectorAll('#rides-list > li[data-id]'), n = 0;
+    Array.prototype.forEach.call(items, function (li) {
+      var deleted = gone.indexOf(li.getAttribute('data-id')) > -1;
+      if (deleted) n++;
+      li.hidden = deleted || (tagOn !== 'all' && li.getAttribute('data-tags').split(' ').indexOf(tagOn) < 0);
+    });
+    $('btn-restore').hidden = !n;
+    $('btn-restore').textContent = 'Restore deleted loops (' + n + ')';
+  }
+
+  function saveGone(message) {
+    try { window.localStorage.setItem(GONE_KEY, JSON.stringify(gone)); } catch (e) { /* storage blocked: keep in memory */ }
+    applyGone();
+    $('loops-msg').textContent = message;
+  }
+
+  function deleteLoop(r) {
+    gone.push(r.id);
+    if (picked && picked.id === r.id) {
+      clearLoop();
+      setPicked(null);
+      subtitle('Pick a ride in Loops.');
+    }
+    saveGone(r.name + ' deleted.');
   }
 
   function buildLoops() {
@@ -922,8 +1013,11 @@
     $('rides-list').appendChild(first);
     (window.RIDES || []).forEach(function (r) {
       var li = el('li');
+      li.setAttribute('data-id', r.id);
+      li.setAttribute('data-tags', (r.tags || []).join(' '));
       li.appendChild(el('h3', null, r.name));
-      li.appendChild(el('p', null, r.km + ' km, about ' + r.gravel + ' km gravel. ' + r.level + '. ' + r.start + '.'));
+      li.appendChild(el('p', 'tags', tagText(r)));
+      li.appendChild(el('p', null, r.km + ' km' + (r.gravel === undefined ? '' : ', about ' + r.gravel + ' km gravel') + '. ' + r.level + '. ' + r.start + '.'));
       li.appendChild(el('p', 'muted', r.why));
       var row = el('div', 'row');
       var see = el('button', 'btn is-primary', 'Show on map');
@@ -935,9 +1029,163 @@
       gpx.addEventListener('click', function () { downloadGpx(r, r.id + '-planning-sketch.gpx'); });
       row.appendChild(see);
       row.appendChild(gpx);
+      var del = el('button', 'btn', 'Delete');
+      del.type = 'button';
+      del.setAttribute('aria-label', 'Delete ' + r.name);
+      del.addEventListener('click', function () { deleteLoop(r); });
+      row.appendChild(del);
       li.appendChild(row);
       $('rides-list').appendChild(li);
     });
+    Object.keys(TAGS).forEach(function (key) {
+      var chip = el('button', 'btn', TAGS[key]);
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', key === tagOn ? 'true' : 'false');
+      chip.addEventListener('click', function () {
+        tagOn = key;
+        Array.prototype.forEach.call($('tag-filter').children, function (c) { c.setAttribute('aria-pressed', c === chip ? 'true' : 'false'); });
+        applyGone();
+      });
+      $('tag-filter').appendChild(chip);
+    });
+    $('btn-restore').addEventListener('click', function () {
+      gone = [];
+      saveGone('Deleted loops restored.');
+    });
+    applyGone();
+  }
+
+  // ---------- no-go zones ----------
+  var AVOID_KEY = 'ambition2027.avoid';
+  var avoid = [];
+  var avoidAdding = false;
+  var avoidLayer = null;
+  try {
+    avoid = JSON.parse(window.localStorage.getItem(AVOID_KEY) || '[]').filter(function (z) {
+      return z && isFinite(z.lat) && isFinite(z.lon) && z.r > 0;
+    });
+  } catch (e) { avoid = []; }
+
+  // shortest distance in metres from a zone centre to a ride line
+  function lineDistance(line, z) {
+    var k = Math.cos(z.lat * Math.PI / 180) * 111320, best = Infinity;
+    for (var i = 1; i < line.length; i++) {
+      var ax = (line[i - 1][1] - z.lon) * k, ay = (line[i - 1][0] - z.lat) * 110540;
+      var dx = (line[i][1] - z.lon) * k - ax, dy = (line[i][0] - z.lat) * 110540 - ay;
+      var t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+    return best;
+  }
+
+  function markRides() {
+    var lines = [ALL_LINE].concat((window.RIDES || []).map(function (r) { return r.line; }));
+    Array.prototype.forEach.call(document.querySelectorAll('#rides-list > li'), function (li, i) {
+      var n = avoid.filter(function (z) { return lineDistance(lines[i], z) <= z.r; }).length;
+      var flag = li.querySelector('.avoid-flag');
+      if (!flag) {
+        flag = el('p', 'avoid-flag');
+        li.insertBefore(flag, li.querySelector('h3').nextSibling);
+      }
+      flag.textContent = n ? 'Crosses ' + n + ' no-go zone' + (n > 1 ? 's' : '') : '';
+      flag.hidden = !n;
+    });
+  }
+
+  function drawAvoid() {
+    if (!map) return;
+    if (!avoidLayer) avoidLayer = L.layerGroup().addTo(map);
+    avoidLayer.clearLayers();
+    avoid.forEach(function (z, i) {
+      L.circle([z.lat, z.lon], { radius: z.r, color: '#c1121f', weight: 2, dashArray: '6 4', fillOpacity: 0.2, interactive: false }).addTo(avoidLayer);
+      L.marker([z.lat, z.lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'avoid-num', html: String(i + 1), iconSize: [22, 22] }) }).addTo(avoidLayer);
+    });
+  }
+
+  function saveAvoid() {
+    try { window.localStorage.setItem(AVOID_KEY, JSON.stringify(avoid)); } catch (e) { /* storage blocked: keep in memory */ }
+    drawAvoid();
+    markRides();
+  }
+
+  function listAvoid() {
+    var ul = $('avoid-list');
+    ul.replaceChildren();
+    avoid.forEach(function (z, i) {
+      var li = el('li');
+      var label = el('label', null, 'Zone ' + (i + 1) + ': ' + (z.r / 1000).toFixed(1) + ' km radius');
+      var range = el('input');
+      range.type = 'range';
+      range.id = 'avoid-r-' + i;
+      range.min = '200';
+      range.max = '8000';
+      range.step = '100';
+      range.value = String(z.r);
+      label.setAttribute('for', range.id);
+      range.addEventListener('input', function () {
+        z.r = +range.value;
+        label.textContent = 'Zone ' + (i + 1) + ': ' + (z.r / 1000).toFixed(1) + ' km radius';
+        saveAvoid();
+      });
+      var see = el('button', 'btn', 'Show');
+      var del = el('button', 'btn', 'Remove');
+      see.type = del.type = 'button';
+      see.setAttribute('aria-label', 'Show zone ' + (i + 1) + ' on the map');
+      del.setAttribute('aria-label', 'Remove zone ' + (i + 1));
+      see.addEventListener('click', function () {
+        if (!window.matchMedia('(min-width: 900px)').matches) setSheet(true);
+        fitTo(L.latLng(z.lat, z.lon).toBounds(z.r * 4), 15);
+      });
+      del.addEventListener('click', function () {
+        avoid.splice(i, 1);
+        saveAvoid();
+        listAvoid();
+      });
+      var row = el('div', 'row');
+      row.appendChild(see);
+      row.appendChild(del);
+      li.appendChild(label);
+      li.appendChild(range);
+      li.appendChild(row);
+      ul.appendChild(li);
+    });
+  }
+
+  function setAdding(on) {
+    avoidAdding = on;
+    $('btn-avoid').setAttribute('aria-pressed', on ? 'true' : 'false');
+    $('btn-avoid').textContent = on ? 'Cancel' : 'Add zone';
+    $('avoid-msg').textContent = on ? 'Tap the map to place the zone.' : '';
+  }
+
+  function placeZone(latlng) {
+    avoid.push({ lat: +latlng.lat.toFixed(5), lon: +latlng.lng.toFixed(5), r: 1000 });
+    setAdding(false);
+    saveAvoid();
+    listAvoid();
+    showTab('rides');
+    setSheet(false);
+    $('avoid-msg').textContent = 'Zone ' + avoid.length + ' added. Set its size below.';
+  }
+
+  function copyZones() {
+    var msg = $('avoid-msg');
+    if (!avoid.length) { msg.textContent = 'No zones yet.'; return; }
+    var text = 'My no-go zones: ' + JSON.stringify(avoid);
+    var fallback = function () { window.prompt('Copy this text', text); };
+    if (!navigator.clipboard) { fallback(); return; }
+    navigator.clipboard.writeText(text).then(function () { msg.textContent = 'Copied. Paste it to Claude to reroute.'; }, fallback);
+  }
+
+  function wireAvoid() {
+    $('btn-avoid').addEventListener('click', function () {
+      setAdding(!avoidAdding);
+      if (avoidAdding && map && !window.matchMedia('(min-width: 900px)').matches) setSheet(true);
+    });
+    $('btn-avoid-copy').addEventListener('click', copyZones);
+    listAvoid();
+    drawAvoid();
+    markRides();
   }
 
   // ---------- train ----------
@@ -1028,12 +1276,13 @@
     var longest = +state.longest;
     var input = $('g-longest');
     var out = $('g-out');
+    if (!out) return;
     out.replaceChildren();
     if (!(longest > 0)) {
       out.textContent = 'Enter your longest ride in km (above 0).';
       return;
     }
-    var plans = [
+    var plans = picked ? [{ label: picked.name, biggest: picked.km, note: 'distance' }] : [
       { label: '3 stages', biggest: Math.max.apply(null, D.stages.map(function (s) { return s.km; })), note: 'biggest stage' },
       { label: '14 days', biggest: Math.max.apply(null, PLAN.map(function (p) { return p[1]; })), note: 'biggest day' }
     ];
@@ -1067,85 +1316,92 @@
 
   function drawCard(canvas) {
     var ctx = canvas.getContext('2d');
+    var FONT = 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    var PAPER = '#f6f1ea', SAND = '#c9b99a', INK = '#1b1b21';
     canvas.width = CARD_W;
     canvas.height = CARD_H;
-    ctx.fillStyle = '#f6f1ea';
+    ctx.fillStyle = INK;
     ctx.fillRect(0, 0, CARD_W, CARD_H);
-
-    var title = "Markus's 2027 Ambition";
-    fitFont(ctx, title, CARD_W - 160, 84, 'bold');
-    ctx.fillStyle = '#1b1b21';
     ctx.textAlign = 'left';
-    ctx.fillText(title, 80, 150);
-    ctx.font = '40px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = '#5d5a55';
-    ctx.fillText('Midstream to V&A Waterfront, Cape Town', 80, 215);
 
-    // route box
-    var x0 = 80, y0 = 280, bw = CARD_W - 160, bh = 760;
-    var minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
-    ALL_LINE.forEach(function (p) {
-      if (p[0] < minLat) minLat = p[0];
-      if (p[0] > maxLat) maxLat = p[0];
-      if (p[1] < minLon) minLon = p[1];
-      if (p[1] > maxLon) maxLon = p[1];
-    });
-    var midLat = (minLat + maxLat) / 2;
-    var lonSpan = (maxLon - minLon) * Math.cos(midLat * Math.PI / 180);
-    var latSpan = maxLat - minLat;
-    var scale = Math.min(bw / lonSpan, bh / latSpan);
-    var offX = x0 + (bw - lonSpan * scale) / 2;
-    var offY = y0 + (bh - latSpan * scale) / 2;
-    function project(p) {
-      return [
-        offX + (p[1] - minLon) * Math.cos(midLat * Math.PI / 180) * scale,
-        offY + (maxLat - p[0]) * scale
-      ];
+    function write(text, x, y, size, color, weight, maxW) {
+      fitFont(ctx, text, maxW || CARD_W - 160, size, weight || 'normal');
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
     }
+    write("MARKUS'S RIDES", 72, 104, 30, ACCENT, 'bold');
+    write(picked ? picked.name.replace(/^(Your loop|Park|Mix): /, '') : '2027 Ambition', 72, 196, 84, PAPER, 'bold', CARD_W - 144);
+    write(picked ? picked.start + (picked.tags ? ', ' + tagText(picked) : '') : 'Midstream to V&A Waterfront, Cape Town', 72, 254, 34, SAND);
+
+    // route panel
+    ctx.fillStyle = '#004d36';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(48, 300, CARD_W - 96, 740, 32); else ctx.rect(48, 300, CARD_W - 96, 740);
+    ctx.fill();
+
+    var x0 = 120, y0 = 370, bw = CARD_W - 240, bh = 600;
+    var minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+    (picked ? picked.line : ALL_LINE).forEach(function (p) {
+      minLat = Math.min(minLat, p[0]);
+      maxLat = Math.max(maxLat, p[0]);
+      minLon = Math.min(minLon, p[1]);
+      maxLon = Math.max(maxLon, p[1]);
+    });
+    var kx = Math.cos((minLat + maxLat) / 2 * Math.PI / 180);
+    var lonSpan = (maxLon - minLon) * kx, latSpan = maxLat - minLat;
+    var scale = Math.min(bw / lonSpan, bh / latSpan);
+    var offX = x0 + (bw - lonSpan * scale) / 2, offY = y0 + (bh - latSpan * scale) / 2;
+    function project(p) { return [offX + (p[1] - minLon) * kx * scale, offY + (maxLat - p[0]) * scale]; }
 
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    ctx.lineWidth = 10;
-    D.stages.forEach(function (s) {
-      ctx.beginPath();
+    ctx.beginPath();
+    track.stages.forEach(function (s) {
       s.line.forEach(function (p, i) {
         var q = project(p);
         if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
       });
-      ctx.strokeStyle = s.color;
+    });
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 22;
+    ctx.stroke();
+    ctx.strokeStyle = ACCENT;
+    ctx.lineWidth = 10;
+    ctx.stroke();
+    var lastLine = track.stages[track.stages.length - 1].line;
+    [track.stages[0].line[0], lastLine[lastLine.length - 1]].forEach(function (p) {
+      var q = project(p);
+      ctx.beginPath();
+      ctx.arc(q[0], q[1], 16, 0, Math.PI * 2);
+      ctx.fillStyle = PAPER;
+      ctx.fill();
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = INK;
       ctx.stroke();
     });
-    var a = project(D.stages[0].line[0]);
-    var last = D.stages[D.stages.length - 1].line;
-    var b = project(last[last.length - 1]);
-    ctx.fillStyle = '#1b1b21';
-    [a, b].forEach(function (q) {
-      ctx.beginPath();
-      ctx.arc(q[0], q[1], 12, 0, Math.PI * 2);
-      ctx.fill();
-    });
 
-    // stats
-    ctx.textAlign = 'left';
-    ctx.fillStyle = ACCENT;
-    ctx.font = 'bold 120px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(TOTAL_KM + ' km', 80, 1180);
-    ctx.fillStyle = '#1b1b21';
+    // three figures under the route
     var days = daysToTarget();
-    var daysText = days === null ? 'Pick a target date' : days > 0 ? days + ' days to go' : days === 0 ? 'Target day is today' : 'Target date passed';
-    ctx.font = '48px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText(daysText, 80, 1250);
-    ctx.fillStyle = '#5d5a55';
-    ctx.font = '36px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Target: ' + targetLabel(), 80, 1305);
-    ctx.textAlign = 'right';
-    ctx.font = '26px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    ctx.fillText('Planning sketch, check before riding', CARD_W - 80, 1305);
+    var figures = [['Distance', track.total + ' km']];
+    if (picked) {
+      figures.push(['Ride time', fmtHM(loopSim().rows[0].rideH)]);
+      figures.push(picked.gravel === undefined ? ['Speed', state.ride.speed + ' km/h'] : ['Gravel', picked.gravel + ' km']);
+    } else {
+      figures.push(['Days to go', days === null || days < 0 ? '-' : String(days)]);
+      figures.push(['Target', targetLabel()]);
+    }
+    figures.forEach(function (f, i) {
+      var x = 72 + i * 328;
+      write(f[0], x, 1134, 30, SAND, 'normal', 290);
+      write(f[1], x, 1214, 68, i ? PAPER : ACCENT, 'bold', 290);
+    });
+    ctx.fillStyle = ACCENT;
+    ctx.fillRect(0, CARD_H - 18, CARD_W, 18);
     return canvas;
   }
 
   function renderShare() {
-    drawCard($('share-canvas'));
+    if ($('share-canvas')) drawCard($('share-canvas'));
   }
 
   function saveCard() {
@@ -1253,5 +1509,6 @@
     initMap();
   }
   showTab('rides');
+  wireAvoid();
   window.addEventListener('resize', function () { if (map) map.invalidateSize(); });
 })();

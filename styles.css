@@ -139,6 +139,8 @@ input[type="date"], input[type="datetime-local"] {
 .bar-fill { height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 220ms var(--ease-out); }
 
 .popup p { margin: 2px 0; }
+.avoid-num { background: #c1121f; color: #fff; border-radius: 50%; font-weight: 700; font-size: 12px; line-height: 22px; text-align: center; }
+.avoid-flag { color: #ff8a70; font-weight: 600; }
 .area .rating { font-weight: 600; margin: 6px 0; padding: 4px 8px; border: 2px solid var(--line); border-radius: 8px; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel); color: var(--text); }
 .leaflet-popup-content { font-size: 0.9rem; }
@@ -229,3 +231,5 @@ input[type="date"], input[type="datetime-local"] {
 
 /* closed panel shows only its handle */
 @media (max-width: 899px) { .sheet-down .sheet > :not(.grab) { visibility: hidden; } }
+
+.tags { color: var(--accent); font-weight: 700; margin: 0; }
