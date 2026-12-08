@@ -1081,24 +1081,42 @@
   function markRides() {
     var lines = [ALL_LINE].concat((window.RIDES || []).map(function (r) { return r.line; }));
     Array.prototype.forEach.call(document.querySelectorAll('#rides-list > li'), function (li, i) {
-      var n = avoid.filter(function (z) { return lineDistance(lines[i], z) <= z.r; }).length;
+      var hit = avoid.filter(function (z) { return lineDistance(lines[i], z) <= z.r; });
+      var n = hit.filter(function (z) { return !z.safe; }).length;
+      var ok = hit.length - n;
       var flag = li.querySelector('.avoid-flag');
       if (!flag) {
         flag = el('p', 'avoid-flag');
         li.insertBefore(flag, li.querySelector('h3').nextSibling);
       }
-      flag.textContent = n ? 'Crosses ' + n + ' no-go zone' + (n > 1 ? 's' : '') : '';
-      flag.hidden = !n;
+      var text = [];
+      if (n) text.push('Crosses ' + n + ' no-go zone' + (n > 1 ? 's' : ''));
+      if (ok) text.push('Passes ' + ok + ' safe area' + (ok > 1 ? 's' : ''));
+      flag.textContent = text.join('. ');
+      flag.classList.toggle('is-safe', !n);
+      flag.hidden = !hit.length;
     });
   }
+
+  function zoneName(z, i) { return (z.safe ? 'Safe area ' : 'No-go zone ') + (i + 1); }
 
   function drawAvoid() {
     if (!map) return;
     if (!avoidLayer) avoidLayer = L.layerGroup().addTo(map);
     avoidLayer.clearLayers();
     avoid.forEach(function (z, i) {
-      L.circle([z.lat, z.lon], { radius: z.r, color: '#c1121f', weight: 2, dashArray: '6 4', fillOpacity: 0.2, interactive: false }).addTo(avoidLayer);
-      L.marker([z.lat, z.lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'avoid-num', html: String(i + 1), iconSize: [22, 22] }) }).addTo(avoidLayer);
+      var circle = L.circle([z.lat, z.lon], { radius: z.r, color: z.safe ? '#1f8a4c' : '#c1121f', weight: 2, dashArray: z.safe ? null : '6 4', fillOpacity: 0.2, interactive: false }).addTo(avoidLayer);
+      var pin = L.marker([z.lat, z.lon], {
+        draggable: true, autoPan: true, title: 'Hold and drag to move ' + zoneName(z, i),
+        icon: L.divIcon({ className: z.safe ? 'avoid-num is-safe' : 'avoid-num', html: String(i + 1), iconSize: [34, 34] })
+      }).addTo(avoidLayer);
+      pin.on('drag', function () { circle.setLatLng(pin.getLatLng()); });
+      pin.on('dragend', function () {
+        z.lat = +pin.getLatLng().lat.toFixed(5);
+        z.lon = +pin.getLatLng().lng.toFixed(5);
+        saveAvoid();
+        $('avoid-msg').textContent = zoneName(z, i) + ' moved.';
+      });
     });
   }
 
@@ -1112,8 +1130,8 @@
     var ul = $('avoid-list');
     ul.replaceChildren();
     avoid.forEach(function (z, i) {
-      var li = el('li');
-      var label = el('label', null, 'Zone ' + (i + 1) + ': ' + (z.r / 1000).toFixed(1) + ' km radius');
+      var li = el('li', z.safe ? 'is-safe' : null);
+      var label = el('label', null, zoneName(z, i) + ': ' + (z.r / 1000).toFixed(1) + ' km radius');
       var range = el('input');
       range.type = 'range';
       range.id = 'avoid-r-' + i;
@@ -1124,7 +1142,7 @@
       label.setAttribute('for', range.id);
       range.addEventListener('input', function () {
         z.r = +range.value;
-        label.textContent = 'Zone ' + (i + 1) + ': ' + (z.r / 1000).toFixed(1) + ' km radius';
+        label.textContent = zoneName(z, i) + ': ' + (z.r / 1000).toFixed(1) + ' km radius';
         saveAvoid();
       });
       var see = el('button', 'btn', 'Show');
@@ -1151,36 +1169,42 @@
     });
   }
 
-  function setAdding(on) {
-    avoidAdding = on;
-    $('btn-avoid').setAttribute('aria-pressed', on ? 'true' : 'false');
-    $('btn-avoid').textContent = on ? 'Cancel' : 'Add zone';
-    $('avoid-msg').textContent = on ? 'Tap the map to place the zone.' : '';
+  function setAdding(kind) {
+    avoidAdding = kind;
+    [['btn-avoid', 'nogo', 'Add no-go zone'], ['btn-safe', 'safe', 'Add safe area']].forEach(function (b) {
+      $(b[0]).setAttribute('aria-pressed', kind === b[1] ? 'true' : 'false');
+      $(b[0]).textContent = kind === b[1] ? 'Cancel' : b[2];
+    });
+    $('avoid-msg').textContent = kind ? 'Tap the map to place it.' : '';
   }
 
   function placeZone(latlng) {
-    avoid.push({ lat: +latlng.lat.toFixed(5), lon: +latlng.lng.toFixed(5), r: 1000 });
-    setAdding(false);
+    var z = { lat: +latlng.lat.toFixed(5), lon: +latlng.lng.toFixed(5), r: 1000 };
+    if (avoidAdding === 'safe') z.safe = true;
+    avoid.push(z);
+    setAdding(null);
     saveAvoid();
     listAvoid();
     showTab('rides');
     setSheet(false);
-    $('avoid-msg').textContent = 'Zone ' + avoid.length + ' added. Set its size below.';
+    $('avoid-msg').textContent = zoneName(z, avoid.length - 1) + ' added. Set its size below.';
   }
 
   function copyZones() {
     var msg = $('avoid-msg');
     if (!avoid.length) { msg.textContent = 'No zones yet.'; return; }
-    var text = 'My no-go zones: ' + JSON.stringify(avoid);
+    var text = 'My zones: ' + JSON.stringify(avoid);
     var fallback = function () { window.prompt('Copy this text', text); };
     if (!navigator.clipboard) { fallback(); return; }
     navigator.clipboard.writeText(text).then(function () { msg.textContent = 'Copied. Paste it to Claude to reroute.'; }, fallback);
   }
 
   function wireAvoid() {
-    $('btn-avoid').addEventListener('click', function () {
-      setAdding(!avoidAdding);
-      if (avoidAdding && map && !window.matchMedia('(min-width: 900px)').matches) setSheet(true);
+    [['btn-avoid', 'nogo'], ['btn-safe', 'safe']].forEach(function (b) {
+      $(b[0]).addEventListener('click', function () {
+        setAdding(avoidAdding === b[1] ? null : b[1]);
+        if (avoidAdding && map && !window.matchMedia('(min-width: 900px)').matches) setSheet(true);
+      });
     });
     $('btn-avoid-copy').addEventListener('click', copyZones);
     listAvoid();

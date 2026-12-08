@@ -139,7 +139,13 @@ input[type="date"], input[type="datetime-local"] {
 .bar-fill { height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 220ms var(--ease-out); }
 
 .popup p { margin: 2px 0; }
-.avoid-num { background: #c1121f; color: #fff; border-radius: 50%; font-weight: 700; font-size: 12px; line-height: 22px; text-align: center; }
+.avoid-num { background: #c1121f; color: #fff; border: 2px solid #fff; border-radius: 50%; font-weight: 700; font-size: 14px; line-height: 30px; text-align: center; cursor: grab; touch-action: none; }
+.avoid-num.is-safe { background: #1f8a4c; }
+.avoid-flag.is-safe { color: #6fd39a; }
+.ride-list li.is-safe { --stage: #1f8a4c; }
+.gate { position: fixed; inset: 0; z-index: 5000; display: grid; place-items: center; padding: 24px; background: #1b1b21; color: #f6f1ea; }
+.gate form { display: grid; gap: 10px; width: min(320px, 100%); }
+.gate input { font: inherit; font-size: 16px; padding: 12px; border-radius: 8px; border: 1px solid #6c757d; background: #2a2a32; color: inherit; }
 .avoid-flag { color: #ff8a70; font-weight: 600; }
 .area .rating { font-weight: 600; margin: 6px 0; padding: 4px 8px; border: 2px solid var(--line); border-radius: 8px; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel); color: var(--text); }

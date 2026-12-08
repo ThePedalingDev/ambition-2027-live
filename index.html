@@ -9,6 +9,15 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+    <form id="gate-form">
+      <h2 id="gate-title">Markus's Rides</h2>
+      <label for="gate-pw">Password</label>
+      <input type="password" id="gate-pw" autocomplete="current-password" required>
+      <button type="submit" class="btn is-primary">Open</button>
+      <p id="gate-msg" role="alert"></p>
+    </form>
+  </div>
   <header class="app-title">
     <h1>Markus's Rides</h1>
     <p>Pick a ride in Loops.</p>
@@ -116,10 +125,11 @@
   <section class="sheet" data-tab="rides" id="panel-rides" role="tabpanel" aria-labelledby="tab-rides" hidden>
     <h2>Rides</h2>
     <p class="muted">Local loops, bike park rides and the big one. Check roads before you go.</p>
-    <h2>No-go zones</h2>
-    <p class="muted">Add a zone, then tap the map where you do not want to ride. Zones stay on this device.</p>
+    <h2>Zones</h2>
+    <p class="muted">Add a no-go zone or a safe area, then tap the map. Hold and drag its number to move it. Zones stay on this device.</p>
     <div class="row">
-      <button type="button" class="btn" id="btn-avoid" aria-pressed="false">Add zone</button>
+      <button type="button" class="btn" id="btn-avoid" aria-pressed="false">Add no-go zone</button>
+      <button type="button" class="btn" id="btn-safe" aria-pressed="false">Add safe area</button>
       <button type="button" class="btn" id="btn-avoid-copy">Copy zones</button>
     </div>
     <p id="avoid-msg" class="muted" role="status"></p>
@@ -133,6 +143,7 @@
   </section>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="gate.js"></script>
   <script src="data.js"></script>
   <script src="rides-data.js"></script>
   <script src="app.js"></script>
