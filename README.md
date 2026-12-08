@@ -29,7 +29,7 @@ Leaflet 1.9.4 loads from unpkg, so the map needs internet access. Ride and Train
 - This is a planning sketch. Check before riding.
 - The route lines come from a car router. Middle sections may include freeway.
 - Caution zones are approximate. Unmarked road is not confirmed safe.
-- The 14-day plan distances are approximate. Parys coordinates are fixed in `app.js`; other stops use `data.js`.
+- The 14-day plan distances are approximate. Stop coordinates come from `data.js`.
 - Break time is spread across legs by distance. Flyover and ride times are estimates, not forecasts.
 - Map tiles are Esri. Attribution: Tiles (c) Esri.
 - GPX files are built from the stage lines only, with no timing or elevation.
@@ -43,3 +43,7 @@ Leaflet 1.9.4 loads from unpkg, so the map needs internet access. Ride and Train
 5. Strava progress for milestones.
 6. Support crew sheet.
 7. Live tracking link for family (needs a server and a privacy decision).
+
+## Townships
+
+The Joburg exit goes round via the Cradle side and the Cape Town approach was rerouted, both with known townships blocked. The block list was compiled by hand and is not complete. The long middle section on the N12 and N1 passes near towns that have townships and has not been rerouted. Check with local knowledge before riding.

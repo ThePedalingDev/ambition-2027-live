@@ -21,14 +21,13 @@
     { key: 'imagery', service: 'World_Imagery', label: 'Satellite imagery' },
     { key: 'topo', service: 'World_Topo_Map', label: 'Topo map' }
   ];
-  // [name, approximate km for that day]. Parys coords are fixed; others come from DATA.towns.
+  // [name, approximate km for that day]. Coords come from DATA.towns.
   var PLAN = [
-    ['Parys', 157], ['Klerksdorp', 100], ['Bloemhof', 145], ['Kimberley', 169],
+    ['Carletonville', 176], ['Klerksdorp', 105], ['Bloemhof', 145], ['Kimberley', 169],
     ['Hopetown', 123], ['Britstown', 130], ['Victoria West', 104], ['Beaufort West', 137],
     ['Leeu Gamka', 76], ['Laingsburg', 125], ['Touws River', 83], ['Worcester', 76],
     ['Wellington', 63], ['V&A Waterfront', 80]
   ];
-  var PARYS_AT = [-26.903, 27.457];
   var MILESTONES = [
     { id: 'm0', label: '96 km' },
     { id: 'm1', label: '160 km' },
@@ -138,7 +137,6 @@
   var TOTAL_KM = D.stages.reduce(function (sum, s) { return sum + s.km; }, 0);
 
   function townAt(name) {
-    if (name === 'Parys') return PARYS_AT;
     for (var i = 0; i < D.towns.length; i++) {
       var t = D.towns[i];
       if (t.name === name || t.name.endsWith(': ' + name)) return t.at;
@@ -304,7 +302,6 @@
 
     D.stages.forEach(function (s, i) {
       var line = L.polyline(s.line, { color: s.color, weight: 5, opacity: 0.9 });
-      line.bindPopup(popup(s.name, s.km + ' km. Planning line only.'));
       stageLayers[i] = line;
       register('stage' + i, s.name + ' (' + s.km + ' km)', line);
     });
@@ -316,7 +313,6 @@
         color: lv.color, weight: 7, opacity: 0.85,
         dashArray: z.level === 'p' ? '8 6' : null
       });
-      pl.bindPopup(popup(z.label, lv.label + '. Approximate zone.'));
       zoneLayers[i] = pl;
       zg.addLayer(pl);
     });
@@ -332,13 +328,13 @@
         }).bindPopup(popup(t.name, 'Overnight stop')));
       } else {
         nonMainCount++;
-        townG.addLayer(L.circleMarker(t.at, { radius: 5, color: '#1b1b21', weight: 2, fillColor: '#6c757d', fillOpacity: 1 })
+        townG.addLayer(L.circleMarker(t.at, { bubblingMouseEvents: false, radius: 5, color: '#1b1b21', weight: 2, fillColor: '#6c757d', fillOpacity: 1 })
           .bindPopup(popup(t.name, 'Town')));
       }
     });
     PLAN_STOPS.forEach(function (p, i) {
       if (!p.at) return;
-      planG.addLayer(L.circleMarker(p.at, { radius: 7, color: '#ffffff', weight: 2, fillColor: ACCENT, fillOpacity: 1 })
+      planG.addLayer(L.circleMarker(p.at, { bubblingMouseEvents: false, radius: 7, color: '#ffffff', weight: 2, fillColor: ACCENT, fillOpacity: 1 })
         .bindPopup(popup('Day ' + (i + 1) + ': ' + p.name, p.km + ' km from previous stop (approximate)')));
     });
 
@@ -380,12 +376,74 @@
     });
   }
 
+  // ---------- area info ----------
+  var areaOn = true;
+  var areaIdx = null;
+  var RATINGS = {
+    r: { score: 1, name: 'High risk' },
+    o: { score: 2, name: 'Caution' },
+    p: { score: 3, name: 'Possible concern' }
+  };
+
+  function areaIndex() {
+    if (areaIdx) return areaIdx;
+    areaIdx = {
+      towns: D.towns.map(function (t) {
+        return { name: t.name.replace(/^[^:]+: /, ''), at: t.at, i: nearestIndex(t.at) };
+      }).sort(function (a, b) { return a.i - b.i; }),
+      zones: D.zones.map(function (z) {
+        return { z: z, from: nearestIndex(z.from), to: nearestIndex(z.to) };
+      })
+    };
+    return areaIdx;
+  }
+
+  function showArea(latlng) {
+    var idx = areaIndex();
+    var i = nearestIndex([latlng.lat, latlng.lng]);
+    var onRoute = map.latLngToLayerPoint(latlng).distanceTo(map.latLngToLayerPoint(ALL_LINE[i])) <= 24;
+    var box = el('div', 'popup area');
+    if (!onRoute) {
+      var near = null;
+      idx.towns.forEach(function (t) {
+        var m = map.distance(latlng, t.at);
+        if (!near || m < near.m) near = { name: t.name, m: m };
+      });
+      box.appendChild(el('h3', null, 'Off route, near ' + near.name));
+      box.appendChild(el('p', null, 'About ' + Math.round(near.m / 1000) + ' km in a straight line from ' + near.name + '.'));
+      box.appendChild(el('p', 'rating', 'Safety: not rated'));
+    } else {
+      var before = idx.towns[0], after = idx.towns[idx.towns.length - 1];
+      idx.towns.forEach(function (t) { if (t.i <= i) before = t; });
+      for (var n = idx.towns.length - 1; n >= 0; n--) { if (idx.towns[n].i >= i) after = idx.towns[n]; }
+      box.appendChild(el('h3', null, before === after || before.name === after.name ? before.name : before.name + ' to ' + after.name));
+      var hits = idx.zones.filter(function (z) { return i >= z.from && i <= z.to; })
+        .sort(function (a, b) { return RATINGS[a.z.level].score - RATINGS[b.z.level].score; });
+      if (!hits.length) {
+        box.appendChild(el('p', 'rating', 'Safety: not rated'));
+        box.appendChild(el('p', null, 'No report found for this stretch. That does not mean it is safe.'));
+      } else {
+        var r = RATINGS[hits[0].z.level];
+        var head = el('p', 'rating', 'Safety index: ' + r.score + ' of 3, ' + r.name);
+        head.style.borderColor = ZONE_LEVELS[hits[0].z.level].color;
+        box.appendChild(head);
+        hits.forEach(function (h) { box.appendChild(el('p', null, h.z.label)); });
+      }
+      box.appendChild(el('p', 'muted', 'Our planning rating (1 is worst), not an official index.'));
+    }
+    L.popup({ maxWidth: 260, autoPanPaddingBottomRight: [10, visibleSheetHeight() + 80] })
+      .setLatLng(latlng).setContent(box).openOn(map);
+  }
+
   function focusZone(i) {
     setOverlay('zones', true);
     var pl = zoneLayers[i];
     var b = pl.getBounds();
     fitTo(b, 13);
-    pl.openPopup(b.getCenter());
+    if (!window.matchMedia('(min-width: 900px)').matches) setSheet(true);
+    fitTo(b, 13);
+    var pts = pl.getLatLngs();
+    showArea(pts[pts.length >> 1]);
   }
 
   function buildZoneList() {
@@ -448,6 +506,13 @@
   }
 
   function wireMapButtons() {
+    var info = $('btn-area');
+    info.addEventListener('click', function () {
+      areaOn = !areaOn;
+      info.setAttribute('aria-pressed', areaOn ? 'true' : 'false');
+      if (!areaOn) map.closePopup();
+    });
+    map.on('click', function (e) { if (areaOn) showArea(e.latlng); });
     $('btn-fit').addEventListener('click', function () { fitTo(L.latLngBounds(ALL_LINE), 10); });
     [0, 1, 2].forEach(function (i) {
       $('btn-focus-' + i).addEventListener('click', function () {

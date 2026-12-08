@@ -139,6 +139,7 @@ input[type="date"], input[type="datetime-local"] {
 .bar-fill { height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 220ms var(--ease-out); }
 
 .popup p { margin: 2px 0; }
+.area .rating { font-weight: 600; margin: 6px 0; padding: 4px 8px; border: 2px solid var(--line); border-radius: 8px; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel); color: var(--text); }
 .leaflet-popup-content { font-size: 0.9rem; }
 .leaflet-control-attribution { font-size: 0.7rem; }
