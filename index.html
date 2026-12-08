@@ -36,6 +36,7 @@
   </nav>
 
   <section class="sheet" data-tab="map" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
+    <div class="zone-slot"></div>
     <h2 class="goal-only">Map layers</h2>
     <div id="layer-list" class="stack goal-only"></div>
     <p id="loop-info" class="loop-only" hidden></p>
@@ -125,6 +126,8 @@
   <section class="sheet" data-tab="rides" id="panel-rides" role="tabpanel" aria-labelledby="tab-rides" hidden>
     <h2>Rides</h2>
     <p class="muted">Local loops, bike park rides and the big one. Check roads before you go.</p>
+    <div class="zone-slot">
+    <div id="zone-tools">
     <h2>Zones</h2>
     <p class="muted">Add a no-go zone or a safe area, then tap the map. Hold and drag its number to move it. Zones stay on this device.</p>
     <div class="row">
@@ -132,8 +135,15 @@
       <button type="button" class="btn" id="btn-safe" aria-pressed="false">Add safe area</button>
       <button type="button" class="btn" id="btn-avoid-copy">Copy zones</button>
     </div>
+    <div class="row">
+      <button type="button" class="btn is-primary" id="btn-fix">Reroute loops around zones</button>
+      <button type="button" class="btn" id="btn-unfix">Original routes</button>
+    </div>
+    <p class="muted">Rerouting sends your zones and loop points to the routing service brouter.de.</p>
     <p id="avoid-msg" class="muted" role="status"></p>
     <ul id="avoid-list" class="ride-list"></ul>
+    </div>
+    </div>
 
     <h2>Pick a ride</h2>
     <div id="tag-filter" class="row" role="group" aria-label="Filter loops by type"></div>

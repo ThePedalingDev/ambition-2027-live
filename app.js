@@ -717,6 +717,9 @@
       b.tabIndex = on ? 0 : -1;
     });
     panels.forEach(function (p) { p.hidden = p.getAttribute('data-tab') !== name; });
+    // the zone tools live on whichever of Map or Loops is open
+    var slot = document.querySelector('#panel-' + name + ' .zone-slot');
+    if (slot) slot.appendChild($('zone-tools'));
   }
 
   function setSheet(down) {
@@ -1012,12 +1015,14 @@
     first.appendChild(go);
     $('rides-list').appendChild(first);
     (window.RIDES || []).forEach(function (r) {
+      r.orig = { line: r.line, km: r.km, gravel: r.gravel };
+      if (fixed[r.id]) useRoute(r, fixed[r.id]);
       var li = el('li');
       li.setAttribute('data-id', r.id);
       li.setAttribute('data-tags', (r.tags || []).join(' '));
       li.appendChild(el('h3', null, r.name));
       li.appendChild(el('p', 'tags', tagText(r)));
-      li.appendChild(el('p', null, r.km + ' km' + (r.gravel === undefined ? '' : ', about ' + r.gravel + ' km gravel') + '. ' + r.level + '. ' + r.start + '.'));
+      li.appendChild(el('p', 'meta', metaText(r)));
       li.appendChild(el('p', 'muted', r.why));
       var row = el('div', 'row');
       var see = el('button', 'btn is-primary', 'Show on map');
@@ -1053,6 +1058,135 @@
       saveGone('Deleted loops restored.');
     });
     applyGone();
+  }
+
+  // ---------- rerouting around no-go zones ----------
+  var FIX_KEY = 'ambition2027.fixed';
+  var fixed = {};
+  try { fixed = JSON.parse(window.localStorage.getItem(FIX_KEY) || '{}') || {}; } catch (e) { fixed = {}; }
+  // [lat, lon, radius m] of townships every reroute stays out of
+  var TOWNSHIPS = [[-26.155,28.42,4500],[-26.12,28.48,4000],[-26.22,28.3,2000],[-25.715,28.395,5500],[-25.755,28.375,2200],[-25.71,28.31,1800],[-26.104,28.097,2000],[-26.035,28.19,1800],[-25.912,28.095,1800],[-25.996,28.215,4000],[-25.99,28.19,1800],[-25.933,28.012,2500],[-26.022,27.927,2000],[-25.772,28.072,3000],[-26.255,27.865,9500],[-26.22,27.85,4000],[-26.165,27.785,3500],[-26.075,27.755,1500],[-26.225,27.69,2800],[-26.28,27.69,2000],[-26.335,27.33,3000],[-26.5,27.46,1800],[-26.715,27.035,2500]];
+
+  var despur = (function () {
+    var m = (a, b) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 111000 * Math.cos(a[0] * Math.PI / 180));
+    var length = l => l.reduce((s, p, i) => (i ? s + m(l[i - 1], p) : 0), 0);
+    
+    // points every ~12 m so a road ridden twice lines up with itself
+    var densify = l => l.flatMap((p, i) => {
+      if (!i) return [p];
+      var q = l[i - 1], n = Math.max(1, Math.ceil(m(q, p) / 12));
+      return Array.from({ length: n }, (_, k) => [q[0] + (p[0] - q[0]) * (k + 1) / n, q[1] + (p[1] - q[1]) * (k + 1) / n]);
+    });
+    
+    // share of a section that runs along another part of the same section
+    var retraced = seg => {
+      let hit = 0, total = 0;
+      for (let a = 0; a < seg.length; a += 3) {
+        total++;
+        if (seg.some((p, b) => Math.abs(b - a) > 6 && m(seg[a], p) < 22)) hit++;
+      }
+      return hit / total;
+    };
+    
+    // cut every section that leaves a point, comes back to it, and mostly doubles back on itself
+    var despur = line => {
+      var d = densify(line), out = [];
+      for (let i = 0; i < d.length; i++) {
+        out.push(d[i]);
+        var max = Math.min(d.length - 1, i + 1700); // about 20 km
+        for (let j = max; j > i + 4; j--) {
+          if (j - i > d.length * 0.6 || m(d[i], d[j]) > 14) continue;
+          if (j - i < 50 || retraced(d.slice(i, j + 1)) > 0.65) { i = j; break; }
+        }
+      }
+      return out;
+    };
+    return despur;
+  })();
+
+  function metaText(r) {
+    return r.km + ' km' + (r.gravel === undefined ? '' : ', about ' + r.gravel + ' km gravel') + '. ' + r.level + '. ' + r.start + '.' + (r.line === r.orig.line ? '' : ' Rerouted.');
+  }
+
+  function useRoute(r, route) {
+    r.line = route.line;
+    r.km = route.km;
+    r.gravel = route.gravel;
+  }
+
+  function refreshLoops(changed) {
+    var items = document.querySelectorAll('#rides-list > li[data-id]');
+    (window.RIDES || []).forEach(function (r, i) { items[i].querySelector('.meta').textContent = metaText(r); });
+    try { window.localStorage.setItem(FIX_KEY, JSON.stringify(fixed)); } catch (e) { /* storage blocked: keep in memory */ }
+    markRides();
+    if (picked && changed.indexOf(picked.id) > -1) showLoop(picked);
+  }
+
+  function crosses(line, zones) {
+    return zones.some(function (z) { return lineDistance(line, z) <= z.r; });
+  }
+
+  // Route again through points of the original loop that lie outside every zone.
+  function rerouteLoop(r, zones) {
+    var line = r.orig.line, pts = [line[0]], gone = 0;
+    for (var i = 1; i < line.length; i++) {
+      gone += haversineKm(line[i - 1], line[i]);
+      if (gone >= 5) { pts.push(line[i]); gone = 0; }
+    }
+    pts.push(line[line.length - 1]);
+    pts = pts.filter(function (p) {
+      return !zones.some(function (z) { return haversineKm(p, [z.lat, z.lon]) * 1000 <= z.r + 300; });
+    });
+    if (pts.length < 3) return Promise.reject(new Error('inside zones'));
+    var nogos = TOWNSHIPS.concat(zones.map(function (z) { return [z.lat, z.lon, Math.round(z.r)]; }));
+    var url = 'https://brouter.de/brouter?lonlats=' + pts.map(function (p) { return p[1] + ',' + p[0]; }).join('|') +
+      '&nogos=' + nogos.map(function (n) { return n[1] + ',' + n[0] + ',' + n[2]; }).join('|') +
+      '&profile=trekking&alternativeidx=0&format=geojson';
+    return window.fetch(url).then(function (res) { return res.json(); }).then(function (json) {
+      var f = json.features[0], head = f.properties.messages[0], gravel = 0;
+      f.properties.messages.slice(1).forEach(function (row) {
+        if (/surface=(unpaved|gravel|dirt|compacted|fine_gravel|ground|sand)|highway=track/.test(row[head.indexOf('WayTags')])) gravel += +row[head.indexOf('Distance')];
+      });
+      var out = despur(f.geometry.coordinates.map(function (c) { return [c[1], c[0]]; }));
+      if (crosses(out, zones)) throw new Error('still crosses');
+      var km = 0;
+      for (var i = 1; i < out.length; i++) km += haversineKm(out[i - 1], out[i]);
+      return {
+        km: Math.round(km), gravel: Math.min(Math.round(km), Math.round(gravel / 1000)),
+        line: out.filter(function (p, i) { return i % 4 === 0 || i === out.length - 1; }).map(function (p) { return [+p[0].toFixed(5), +p[1].toFixed(5)]; })
+      };
+    });
+  }
+
+  function fixLoops() {
+    var zones = avoid.filter(function (z) { return !z.safe; });
+    var msg = $('avoid-msg'), button = $('btn-fix');
+    var todo = (window.RIDES || []).filter(function (r) { return crosses(r.line, zones); });
+    if (!todo.length) { msg.textContent = zones.length ? 'No loop crosses a no-go zone.' : 'Add a no-go zone first.'; return; }
+    var changed = [], failed = [];
+    button.disabled = true;
+    todo.reduce(function (chain, r, i) {
+      return chain.then(function () {
+        msg.textContent = 'Rerouting ' + (i + 1) + ' of ' + todo.length + '...';
+        return rerouteLoop(r, zones).then(function (route) {
+          fixed[r.id] = route;
+          useRoute(r, route);
+          changed.push(r.id);
+        }, function () { failed.push(r.name); });
+      });
+    }, Promise.resolve()).then(function () {
+      button.disabled = false;
+      refreshLoops(changed);
+      msg.textContent = 'Rerouted ' + changed.length + ' of ' + todo.length + '.' + (failed.length ? ' No way round found for: ' + failed.join(', ') + '.' : '');
+    });
+  }
+
+  function unfixLoops() {
+    var changed = Object.keys(fixed);
+    (window.RIDES || []).forEach(function (r) { if (fixed[r.id]) useRoute(r, r.orig); });
+    fixed = {};
+    refreshLoops(changed);
+    $('avoid-msg').textContent = 'Original routes are back.';
   }
 
   // ---------- no-go zones ----------
@@ -1185,7 +1319,6 @@
     setAdding(null);
     saveAvoid();
     listAvoid();
-    showTab('rides');
     setSheet(false);
     $('avoid-msg').textContent = zoneName(z, avoid.length - 1) + ' added. Set its size below.';
   }
@@ -1207,6 +1340,8 @@
       });
     });
     $('btn-avoid-copy').addEventListener('click', copyZones);
+    $('btn-fix').addEventListener('click', fixLoops);
+    $('btn-unfix').addEventListener('click', unfixLoops);
     listAvoid();
     drawAvoid();
     markRides();
