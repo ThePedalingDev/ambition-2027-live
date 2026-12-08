@@ -436,7 +436,8 @@
   }
 
   function focusZone(i) {
-    setOverlay('zones', true);
+    clearLoop();
+    setAmbition(true);
     var pl = zoneLayers[i];
     var b = pl.getBounds();
     fitTo(b, 13);
@@ -512,11 +513,12 @@
       info.setAttribute('aria-pressed', areaOn ? 'true' : 'false');
       if (!areaOn) map.closePopup();
     });
-    map.on('click', function (e) { if (areaOn) showArea(e.latlng); });
-    $('btn-fit').addEventListener('click', function () { fitTo(L.latLngBounds(ALL_LINE), 10); });
+    map.on('click', function (e) { if (areaOn && ambitionOn) showArea(e.latlng); });
+    $('btn-fit').addEventListener('click', function () { clearLoop(); setAmbition(true); fitTo(L.latLngBounds(ALL_LINE), 10); });
     [0, 1, 2].forEach(function (i) {
       $('btn-focus-' + i).addEventListener('click', function () {
-        setOverlay('stage' + i, true);
+        clearLoop();
+        setAmbition(true);
         fitTo(L.latLngBounds(D.stages[i].line), 12);
       });
     });
@@ -655,7 +657,10 @@
     buildBasemapList();
     wireMapButtons();
     initFlyover();
-    fitTo(L.latLngBounds(ALL_LINE), 10);
+    setAmbition(false);
+    var near = [];
+    (window.RIDES || []).forEach(function (r) { near = near.concat(r.line); });
+    fitTo(L.latLngBounds(near.length ? near : ALL_LINE), 11);
   }
 
   // ---------- tabs ----------
@@ -735,7 +740,7 @@
     });
     b.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        var next = tabButtons[(idx + (e.key === 'ArrowRight' ? 1 : 2)) % 3];
+        var next = tabButtons[(idx + (e.key === 'ArrowRight' ? 1 : tabButtons.length - 1)) % tabButtons.length];
         next.focus();
         next.click();
         e.preventDefault();
@@ -794,8 +799,7 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
-  function downloadGpx(i) {
-    var s = D.stages[i];
+  function downloadGpx(s, file) {
     var pts = s.line.map(function (p) {
       return '      <trkpt lat="' + p[0].toFixed(6) + '" lon="' + p[1].toFixed(6) + '"/>';
     }).join('\n');
@@ -803,7 +807,7 @@
       '<gpx version="1.1" creator="Ambition 2027 planning sketch" xmlns="http://www.topografix.com/GPX/1/1">\n' +
       '  <metadata><name>' + esc(s.name) + '</name><desc>Planning sketch, check before riding</desc></metadata>\n' +
       '  <trk>\n    <name>' + esc(s.name) + '</name>\n    <trkseg>\n' + pts + '\n    </trkseg>\n  </trk>\n</gpx>\n';
-    downloadBlob(new Blob([xml], { type: 'application/gpx+xml' }), 'stage-' + (i + 1) + '-planning-sketch.gpx');
+    downloadBlob(new Blob([xml], { type: 'application/gpx+xml' }), file);
   }
 
   function wireRide() {
@@ -845,10 +849,95 @@
       var btn = el('button', 'btn', 'Stage ' + (i + 1));
       btn.type = 'button';
       btn.setAttribute('aria-label', 'Download GPX for ' + s.name + '. Planning sketch, check before riding.');
-      btn.addEventListener('click', function () { downloadGpx(i); });
+      btn.addEventListener('click', function () { downloadGpx(D.stages[i], 'stage-' + (i + 1) + '-planning-sketch.gpx'); });
       gl.appendChild(btn);
     });
     renderRide();
+  }
+
+  // ---------- loops ----------
+  var loopLayer = null;
+  var ambitionOn = false;
+
+  function clearLoop() {
+    if (loopLayer) map.removeLayer(loopLayer);
+    loopLayer = null;
+  }
+
+  function subtitle(text) {
+    document.querySelector('.app-title p').textContent = text;
+  }
+
+  // The Cape Town ride is one of the rides: its layers show only when picked.
+  function setAmbition(on) {
+    ambitionOn = on;
+    ['stage0', 'stage1', 'stage2', 'zones', 'towns', 'overnight'].forEach(function (k) { setOverlay(k, on); });
+    if (!on) setOverlay('plan', false);
+    document.querySelector('.fly-panel').hidden = !on;
+    if (on) {
+      flyMarker.addTo(map);
+      subtitle("Markus's 2027 Ambition: Midstream to Cape Town. Planning sketch.");
+    } else {
+      flyPause();
+      flyMarker.remove();
+      dimEl.classList.remove('is-night');
+      map.closePopup();
+    }
+  }
+
+  function showAmbition() {
+    if (!map) return;
+    clearLoop();
+    setAmbition(true);
+    if (!window.matchMedia('(min-width: 900px)').matches) setSheet(true);
+    fitTo(L.latLngBounds(ALL_LINE), 10);
+  }
+
+  function showLoop(r) {
+    if (!map) return;
+    setAmbition(false);
+    clearLoop();
+    subtitle(r.name + ', ' + r.km + ' km. Planning sketch.');
+    loopLayer = L.layerGroup([
+      L.polyline(r.line, { color: '#1b1b21', weight: 8, bubblingMouseEvents: false }),
+      L.polyline(r.line, { color: ACCENT, weight: 4, bubblingMouseEvents: false })
+        .bindPopup(popup(r.name, r.km + ' km. Safety: not rated.')),
+      L.circleMarker(r.line[0], { radius: 7, color: '#1b1b21', weight: 3, fillColor: '#f6f1ea', fillOpacity: 1, bubblingMouseEvents: false })
+        .bindPopup(popup('Start and finish', r.name))
+    ]).addTo(map);
+    map.closePopup();
+    if (!window.matchMedia('(min-width: 900px)').matches) setSheet(true);
+    fitTo(L.latLngBounds(r.line), 13);
+  }
+
+  function buildLoops() {
+    var first = el('li');
+    first.appendChild(el('h3', null, "Markus's 2027 Ambition"));
+    first.appendChild(el('p', null, 'Midstream to V&A Waterfront, ' + TOTAL_KM + ' km. The big goal.'));
+    var go = el('button', 'btn is-primary', 'Show on map');
+    go.type = 'button';
+    go.setAttribute('aria-label', "Show Markus's 2027 Ambition on the map");
+    go.addEventListener('click', showAmbition);
+    first.appendChild(go);
+    $('rides-list').appendChild(first);
+    (window.RIDES || []).forEach(function (r) {
+      var li = el('li');
+      li.appendChild(el('h3', null, r.name));
+      li.appendChild(el('p', null, r.km + ' km, about ' + r.gravel + ' km gravel. ' + r.level + '. ' + r.start + '.'));
+      li.appendChild(el('p', 'muted', r.why));
+      var row = el('div', 'row');
+      var see = el('button', 'btn is-primary', 'Show on map');
+      var gpx = el('button', 'btn', 'GPX');
+      see.type = gpx.type = 'button';
+      see.setAttribute('aria-label', 'Show ' + r.name + ' on the map');
+      gpx.setAttribute('aria-label', 'Download GPX for ' + r.name);
+      see.addEventListener('click', function () { showLoop(r); });
+      gpx.addEventListener('click', function () { downloadGpx(r, r.id + '-planning-sketch.gpx'); });
+      row.appendChild(see);
+      row.appendChild(gpx);
+      li.appendChild(row);
+      $('rides-list').appendChild(li);
+    });
   }
 
   // ---------- train ----------
@@ -1157,11 +1246,12 @@
   // ---------- boot ----------
   wireRide();
   wireTrain();
+  buildLoops();
   if (typeof window.L === 'undefined') {
     showBootError('Leaflet did not load. The map needs internet access to unpkg.com. Ride and Train still work.');
   } else {
     initMap();
   }
-  showTab('map');
+  showTab('rides');
   window.addEventListener('resize', function () { if (map) map.invalidateSize(); });
 })();

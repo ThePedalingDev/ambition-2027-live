@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Markus's 2027 Ambition</title>
+  <title>Markus's Rides</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="app-title">
-    <h1>Markus's 2027 Ambition</h1>
-    <p>Midstream to V&amp;A Waterfront, Cape Town. Planning sketch.</p>
+    <h1>Markus's Rides</h1>
+    <p>Pick a ride in Loops. Planning sketches.</p>
   </header>
 
   <div id="map-wrap">
@@ -23,6 +23,7 @@
     <button type="button" role="tab" data-tab="map" id="tab-map" aria-controls="panel-map" aria-selected="true" tabindex="0">Map</button>
     <button type="button" role="tab" data-tab="ride" id="tab-ride" aria-controls="panel-ride" aria-selected="false" tabindex="-1">Ride</button>
     <button type="button" role="tab" data-tab="train" id="tab-train" aria-controls="panel-train" aria-selected="false" tabindex="-1">Train</button>
+    <button type="button" role="tab" data-tab="rides" id="tab-rides" aria-controls="panel-rides" aria-selected="false" tabindex="-1">Loops</button>
   </nav>
 
   <section class="sheet" data-tab="map" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
@@ -106,8 +107,15 @@
     <ul id="pk-list" class="check-list"></ul>
   </section>
 
+  <section class="sheet" data-tab="rides" id="panel-rides" role="tabpanel" aria-labelledby="tab-rides" hidden>
+    <h2>Rides</h2>
+    <p class="muted">Loops are sized to your recent Strava rides, mostly 25 to 50 km. Not compared with the roads you already ride. Planning sketches: check roads and safety first.</p>
+    <ul id="rides-list" class="ride-list"></ul>
+  </section>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="data.js"></script>
+  <script src="rides-data.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

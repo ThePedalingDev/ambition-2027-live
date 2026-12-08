@@ -47,3 +47,7 @@ Leaflet 1.9.4 loads from unpkg, so the map needs internet access. Ride and Train
 ## Townships
 
 The Joburg exit goes round via the Cradle side and the Cape Town approach was rerouted, both with known townships blocked. The block list was compiled by hand and is not complete. The long middle section on the N12 and N1 passes near towns that have townships and has not been rerouted. Check with local knowledge before riding.
+
+## Loops tab
+
+Four easier training loops in `rides-data.js`, routed with BRouter around a hand-made township block list. Not ridden or safety checked.
